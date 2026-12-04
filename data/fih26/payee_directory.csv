@@ -1,0 +1,24 @@
+vpa,display_name,payee_type,account_id,demo_role,mule_score,quick_out,night_share,age_days,senders,receivers
+alpha.growth.desk@demoupi,Alpha Growth Desk,P2P,ACCT_H74TPHHWHH,mule_high_a,0.5426017820004112,0.6363636363636364,0.2,98.0,8.0,12.0
+phone.resale.hub@demoupi,Phone Resale Hub,P2P,ACCT_DG0A8K6T6C,mule_high_b,0.5186825778206836,0.45454545454545453,0.16666666666666666,166.0,14.0,24.0
+crypto.double.returns@demoupi,Crypto Double Returns,P2P,ACCT_RQZ8X75KTV,mule_high,0.5694931007201272,0.4426229508196721,0.1590909090909091,177.0,22.0,42.0
+parcel.customs.fee@demoupi,Parcel Customs Fee,P2P,ACCT_74X629B0WQ,mule_high,0.5380328606220389,0.484375,0.16071428571428573,8810.0,30.0,33.0
+lucky.draw.prize@demoupi,Lucky Draw Prize,P2P,ACCT_K45EZWN553,mule_high,0.5474035023953372,0.5581395348837209,0.17,99.0,12.0,12.0
+easy.loan.desk@demoupi,Easy Loan Desk,P2P,ACCT_HVNE4N98ZW,mule_high,0.5783094591315088,0.7222222222222222,0.11764705882352941,120.0,9.0,17.0
+work.from.home.pay@demoupi,Work From Home Pay,P2P,ACCT_9G1AN64FC4,mule_high,0.5294299578064907,0.6428571428571429,0.034482758620689655,181.0,23.0,38.0
+refund.helpdesk@demoupi,Refund Helpdesk,P2P,ACCT_NTAHHG7T7F,mule_high,0.5304482060790967,0.43137254901960786,0.10810810810810811,174.0,17.0,21.0
+gift.card.trader@demoupi,Gift Card Trader,P2P,ACCT_S99EQ9PYSE,mule_high,0.5694931007201272,0.46511627906976744,0.20967741935483872,194.0,18.0,33.0
+share.tips.vip@demoupi,Share Tips VIP,P2P,ACCT_SHAB35SX7V,mule_high,0.559576911817544,0.6428571428571429,0.043478260869565216,141.0,11.0,24.0
+daniel.m.uk@demoupi,Daniel M,P2P,ACCT_EK8Y88KYPA,mule_medium,0.016804282557357008,,,,,
+mehta.enterprises@demoupi,Mehta Enterprises,P2P,ACCT_6DZYG53NFB,mule_medium,0.01863112318249962,,,,,
+sunil.mobiles@demomerchant,Sunil Mobiles,P2M,ACCT_EVGERCQRNA,mule_medium,0.02182298004551261,,,,,
+lata.deshmukh@demobank,Lata Deshmukh (mother),P2P,ACCT_7B3E2VJJF1,clean_p2p_family,0.0019886024987819067,0.0,0.9,5493.0,1.0,1.0
+suresh.landlord@demobank,Suresh Pillai (landlord),P2P,ACCT_VQH6WRXQ05,clean_p2p_rent,0.0026971860766666148,0.08333333333333333,0.4090909090909091,3260.0,5.0,6.0
+nikhil.kulkarni@demobank,Nikhil Kulkarni (nephew),P2P,ACCT_73ZC9A0SFN,clean_p2p_misc,0.0021761890129775524,0.0,0.2564102564102564,3614.0,2.0,23.0
+citycare.hospital@demomerchant,City Care Hospital,P2M,ACCT_390BFEAQHJ,clean_merchant_a,0.0024979756075726852,0.1,0.45,2897.0,3.0,5.0
+freshmart.grocery@demomerchant,Fresh Mart Grocery,P2M,ACCT_4561G87YYD,clean_merchant_b,0.0024979756075726852,0.11764705882352941,0.28125,6024.0,4.0,8.0
+milk.dairy@demomerchant,Gokul Dairy,P2M,ACCT_5WC0AMYERR,clean,0.00201788841217366,0.125,0.7272727272727273,2914.0,1.0,4.0
+power.bill@demomerchant,State Power Bill,P2M,ACCT_CNSSNV3PNB,clean,0.0024979756075726852,0.1,0.4090909090909091,5513.0,4.0,2.0
+medplus.pharma@demomerchant,MedPlus Pharmacy,P2M,ACCT_PMD3T9QWPK,clean,0.002002713263514877,0.0,0.6923076923076923,3135.0,2.0,4.0
+metro.card@demomerchant,Metro Card Recharge,P2M,ACCT_5MCH8B7968,clean,0.0,0.0,1.0,4613.0,1.0,1.0
+cafe.brew@demomerchant,Brew Cafe,P2M,ACCT_G8ES85KQNG,clean,0.0,0.0,1.0,6608.0,1.0,1.0
