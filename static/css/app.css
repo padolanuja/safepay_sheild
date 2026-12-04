@@ -719,3 +719,10 @@ details.table-view table { margin-top: 8px; }
 .remote-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; align-items: start; max-width: 900px; }
 .remote-grid .console-sec { border-top: 0; margin-top: 0; }
 #remStatus.ok { color: var(--allow); font-weight: 600; }
+/* the same controls as a small panel on /monitor */
+.monitor-remote { margin-bottom: 18px; }
+.monitor-remote-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.monitor-remote-head h2 { font-size: 1rem; font-weight: 700; color: var(--dark); }
+.monitor-remote .remote-grid { max-width: none; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.monitor-remote .panel-head p { display: none; }
+.monitor-remote .console-sec { padding-top: 6px; }

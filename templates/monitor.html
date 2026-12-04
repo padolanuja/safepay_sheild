@@ -8,8 +8,14 @@
     <p class="muted small">Every payment checked by this server (phone or laptop), newest first. Updates automatically. Also printed in the server terminal.</p></div>
   <p class="small muted" id="monStatus">Connecting…</p>
 </div>
+<section class="monitor-remote" aria-labelledby="monRemoteTitle">
+  <div class="monitor-remote-head"><h2 id="monRemoteTitle">Phone remote</h2>
+    <p class="small muted" id="remStatus">Waiting for the phone…</p></div>
+  {% include "_remote_panel.html" %}
+</section>
 <section class="panel">
   <div class="table-wrap"><table id="monTable"></table></div>
 </section>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='js/monitor.js') }}"></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/monitor.js') }}"></script>
+<script src="{{ url_for('static', filename='js/remote.js') }}"></script>{% endblock %}

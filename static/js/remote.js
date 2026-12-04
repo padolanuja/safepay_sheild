@@ -1,10 +1,10 @@
-/* Laptop remote (/remote): sends commands to the phone through /api/remote and shows the phone's state.
+/* Laptop remote (/remote, and the "Phone remote" panel on /monitor): sends commands to the phone through /api/remote and shows the phone's state.
    The phone (phone view or installed app) polls for them; see pay.js "remote control". */
 (function () {
   const $ = s => document.querySelector(s);
   const KEY = new URLSearchParams(location.search).get("key");
   const q = KEY ? "?key=" + encodeURIComponent(KEY) : "";
-  if (KEY) $("#monLink").href = "/monitor" + q;
+  if (KEY && $("#monLink")) $("#monLink").href = "/monitor" + q;     // only on /remote
 
   async function send(cmd, args) {
     try { await SP.api("POST", "/api/remote/command" + q, { cmd, args: args || {} }); }

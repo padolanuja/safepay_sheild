@@ -9,37 +9,6 @@
     <p class="muted small">Ring the phone and turn on simulated device signals. Every signal is labelled simulated. Payments appear on the <a id="monLink" href="/monitor">live monitor</a>.</p></div>
   <p class="small muted" id="remStatus">Waiting for the phone…</p>
 </div>
-<div class="remote-grid">
-  <section class="panel console">
-    <div class="panel-head"><div class="ph-title"><span class="ph-ico"><svg class="ico"><use href="#i-phone"/></svg></span>
-      <div><h2>Phone call</h2><p class="muted small">The phone shows the incoming-call screen; the call starts when it is accepted.</p></div></div></div>
-    <section class="console-sec">
-      <div class="ring-row">
-        <select id="rWho" aria-label="Caller">
-          <option value="unknown">Unknown caller</option>
-          <option value="international">International</option>
-          <option value="contact">Saved contact</option>
-        </select>
-        <select id="rKind" aria-label="Call type"><option value="voice">Voice</option><option value="video">Video</option></select>
-        <button type="button" class="btn btn-primary btn-sm" id="rRing"><svg class="ico"><use href="#i-bell"/></svg>Ring phone</button>
-      </div>
-      <div class="call-clock"><span><svg class="ico"><use href="#i-timer"/></svg>Call clock speed</span>
-        <span class="speed segmented" id="rSpeed" title="Time compression for the demo">
-          <button type="button" data-val="1">1×</button><button type="button" data-val="10" aria-pressed="true">10×</button><button type="button" data-val="60">60×</button></span></div>
-      <button type="button" class="btn btn-outline btn-sm" id="rEnd"><svg class="ico"><use href="#i-phone-off"/></svg>End call</button>
-    </section>
-  </section>
-  <section class="panel console">
-    <div class="panel-head"><div class="ph-title"><span class="ph-ico"><svg class="ico"><use href="#i-smartphone"/></svg></span>
-      <div><h2>Device events <span class="src-pill emulated">Emulated</span></h2><p class="muted small">Sent with the phone's next payment check.</p></div></div></div>
-    <section class="console-sec" id="rSignals">
-      <label class="switch danger"><input type="checkbox" data-signal="screen_share_active"><span><svg class="ico"><use href="#i-monitor"/></svg>Screen sharing on</span></label>
-      <label class="switch danger"><input type="checkbox" data-signal="remote_access_app_installed_7d"><span><svg class="ico"><use href="#i-download"/></svg>Remote-access app installed in last 7 days</span></label>
-      <label class="switch"><input type="checkbox" data-signal="payee_in_contacts"><span><svg class="ico"><use href="#i-contact"/></svg>Payee saved in contacts</span></label>
-      <label class="switch"><input type="checkbox" data-signal="fd_or_loan_liquidated_7d"><span><svg class="ico"><use href="#i-bank"/></svg>FD broken / loan taken this week</span></label>
-    </section>
-    <button type="button" class="btn btn-ghost btn-block" id="rReset"><svg class="ico"><use href="#i-refresh"/></svg>Reset phone signals</button>
-  </section>
-</div>
+{% include "_remote_panel.html" %}
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/remote.js') }}"></script>{% endblock %}

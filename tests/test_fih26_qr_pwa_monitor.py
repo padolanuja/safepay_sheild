@@ -253,3 +253,12 @@ def test_secret_file_found_under_another_name(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "FRAUD_MODEL_PATH", tmp_path / "out" / "fraud_model.joblib")
     assert model_files.restore() == ["mule_model.joblib"]
     assert model_files.STATUS["errors"] == ["fraud_model.joblib: not in fih26_models.txt"]
+
+
+def test_monitor_page_has_the_remote_panel(keyed):
+    for url in ("/monitor?key=s3cret", "/remote?key=s3cret"):
+        html = keyed.get(url).get_data(as_text=True)
+        for el in ('id="rRing"', 'id="rEnd"', 'id="rWho"', 'id="rKind"', 'data-signal="screen_share_active"',
+                   'id="remStatus"', "js/remote.js"):
+            assert el in html, (url, el)
+    assert "js/monitor.js" in keyed.get("/monitor?key=s3cret").get_data(as_text=True)
