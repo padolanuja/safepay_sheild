@@ -14,3 +14,10 @@ data/coercion/
 
 # broken venv copied from another machine
 .venv_broken_from_other_pc/
+
+# FIH26 model and data files: kept out of git (large; supplied separately)
+*.joblib
+mule_v4.csv
+fraud_v3.csv
+demo_payees.csv
+demo_payments.csv
