@@ -17,6 +17,7 @@ import hashlib
 import logging
 import lzma
 import os
+import re
 from pathlib import Path
 
 import config
@@ -25,9 +26,17 @@ log = logging.getLogger("safepay.model_files")
 SECRET_NAME = "fih26_models.txt"
 
 
-def _secret_file() -> Path | None:
+# What happened at start-up, for /api/health (no file contents, only names and reasons).
+STATUS: dict = {"secret_file": None, "searched": [], "restored": [], "errors": []}
+
+
+def _candidates() -> list[Path]:
     env = os.environ.get("SAFEPAY_MODELS_SECRET")
-    for p in ([Path(env)] if env else []) + [Path("/etc/secrets") / SECRET_NAME, config.BASE_DIR / SECRET_NAME]:
+    return ([Path(env)] if env else []) + [Path("/etc/secrets") / SECRET_NAME, config.BASE_DIR / SECRET_NAME]
+
+
+def _secret_file() -> Path | None:
+    for p in _candidates():
         if p.is_file():
             return p
     return None
@@ -39,32 +48,59 @@ def encode(path: Path) -> str:
     return f"{path.name} {hashlib.sha256(raw).hexdigest()} {packed}"
 
 
+def parse(text: str) -> dict[str, tuple[str, str]]:
+    """{file name: (sha256, base64)}. Tolerant of pasted text: all whitespace is dropped first (a web form
+    may wrap long lines, add CRLF, a BOM or blank lines), then the text is split on the known file names,
+    which can't occur inside base64 (it has no "_" or ".")."""
+    s = re.sub(r"\s+", "", text.replace("\ufeff", ""))
+    found = sorted((s.find(n), n) for n in config.MODEL_SHA256 if s.find(n) >= 0)
+    out = {}
+    for i, (pos, name) in enumerate(found):
+        end = found[i + 1][0] if i + 1 < len(found) else len(s)
+        body = s[pos + len(name):end]
+        out[name] = (body[:64].lower(), body[64:])
+    return out
+
+
 def restore() -> list[str]:
     """Write any missing model from the Secret File. Returns the names written."""
     targets = {config.MULE_MODEL_PATH.name: config.MULE_MODEL_PATH, config.FRAUD_MODEL_PATH.name: config.FRAUD_MODEL_PATH}
     missing = {n: p for n, p in targets.items() if not p.exists()}
+    STATUS.update(secret_file=None, searched=[str(p) for p in _candidates()], restored=[], errors=[])
     if not missing:
         return []
     src = _secret_file()
     if src is None:
+        STATUS["errors"].append(f"no {SECRET_NAME} found")
         log.warning("models missing and no %s secret file found: %s", SECRET_NAME, sorted(missing))
         return []
+    STATUS["secret_file"] = str(src)
+    try:
+        records = parse(src.read_text(encoding="utf-8", errors="replace"))
+    except OSError as e:
+        STATUS["errors"].append(f"cannot read {src}: {e}")
+        return []
     written = []
-    for line in src.read_text(encoding="ascii").splitlines():
-        parts = line.split()
-        if len(parts) != 3 or parts[0] not in missing:
+    for name, dest in missing.items():
+        if name not in records:
+            STATUS["errors"].append(f"{name}: not in {SECRET_NAME}")
             continue
-        name, sha, packed = parts
-        raw = lzma.decompress(base64.b64decode(packed))
+        sha, packed = records[name]
+        try:
+            raw = lzma.decompress(base64.b64decode(packed, validate=False))
+        except Exception as e:               # truncated or damaged paste
+            STATUS["errors"].append(f"{name}: cannot decode ({type(e).__name__}; {len(packed):,} base64 characters)")
+            continue
         digest = hashlib.sha256(raw).hexdigest()
         if digest != sha or digest != config.MODEL_SHA256.get(name):
+            STATUS["errors"].append(f"{name}: SHA-256 check failed")
             log.error("%s from %s failed its SHA-256 check; not written", name, src)
             continue
-        dest = missing[name]
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(".tmp")
         tmp.write_bytes(raw)
         tmp.replace(dest)
         written.append(name)
         log.info("restored %s from %s", name, src)
+    STATUS["restored"] = written
     return written

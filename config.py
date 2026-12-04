@@ -29,7 +29,7 @@ MODEL_SHA256 = {
 }
 # Laptop-only pages (/monitor, /remote) and remote commands need ?key=<MONITOR_KEY> when this is set
 # (set it in Render's dashboard). Unset locally, so they stay open on localhost.
-MONITOR_KEY = os.environ.get("SAFEPAY_MONITOR_KEY", "")
+MONITOR_KEY = os.environ.get("SAFEPAY_MONITOR_KEY", "").strip()   # pasted values may carry spaces
 FIH26_DIR = DATA_DIR / "fih26"
 MULE_SCORES_CSV = FIH26_DIR / "mule_v4.csv"               # account_id, score (all 172,260 accounts)
 FRAUD_SCORES_CSV = FIH26_DIR / "fraud_v3.csv"             # txn_id, score (top 1,000,000 of 12,079,884 debits)

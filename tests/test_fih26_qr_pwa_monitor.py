@@ -222,3 +222,21 @@ def test_assetlinks_served_only_when_present(mon):
         assert r.status_code == 200 and r.is_json and r.get_json()[0]["target"]["namespace"] == "android_app"
     else:
         assert r.status_code == 404
+
+
+def test_secret_file_survives_wrapped_paste(tmp_path, monkeypatch):
+    """A web form may wrap the long lines or add CRLF and blank lines: the models must still restore."""
+    import config
+    from safepay import model_files
+    text = "\n".join(model_files.encode(p) for p in (config.MULE_MODEL_PATH, config.FRAUD_MODEL_PATH))
+    wrapped = "﻿" + "\r\n".join(text[i:i + 76] for i in range(0, len(text), 76)) + "\r\n\r\n"
+    (tmp_path / "s.txt").write_text(wrapped, encoding="utf-8")
+    monkeypatch.setenv("SAFEPAY_MODELS_SECRET", str(tmp_path / "s.txt"))
+    monkeypatch.setattr(config, "MULE_MODEL_PATH", tmp_path / "mule_model.joblib")
+    monkeypatch.setattr(config, "FRAUD_MODEL_PATH", tmp_path / "fraud_model.joblib")
+    assert sorted(model_files.restore()) == ["fraud_model.joblib", "mule_model.joblib"]
+    assert model_files.STATUS["errors"] == []
+
+
+def test_monitor_key_ignores_surrounding_spaces(keyed):
+    assert keyed.get("/monitor?key=%20s3cret%20").status_code == 200

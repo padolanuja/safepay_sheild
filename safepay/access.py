@@ -9,9 +9,9 @@ from flask import abort, current_app, request
 
 
 def require_monitor_key() -> None:
-    want = current_app.config.get("MONITOR_KEY") or ""
+    want = (current_app.config.get("MONITOR_KEY") or "").strip()
     if not want:
         return
-    got = request.args.get("key") or request.headers.get("X-Monitor-Key") or ""
+    got = (request.args.get("key") or request.headers.get("X-Monitor-Key") or "").strip()
     if not hmac.compare_digest(got.encode(), want.encode()):
         abort(403, description="This page needs the monitor key: add ?key=... to the address.")
