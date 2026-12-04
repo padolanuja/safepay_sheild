@@ -35,11 +35,34 @@ def _candidates() -> list[Path]:
     return ([Path(env)] if env else []) + [Path("/etc/secrets") / SECRET_NAME, config.BASE_DIR / SECRET_NAME]
 
 
+SECRETS_DIR = Path("/etc/secrets")
+
+
 def _secret_file() -> Path | None:
+    """The named file first; otherwise any secret file that holds the models (a slightly different name,
+    e.g. without .txt or with a trailing space, still works)."""
     for p in _candidates():
         if p.is_file():
             return p
+    try:
+        others = sorted(x for x in SECRETS_DIR.iterdir() if x.is_file() and x.stat().st_size < 2_000_000)
+    except OSError:
+        return None
+    for x in others:
+        try:
+            if parse(x.read_text(encoding="utf-8", errors="replace")):
+                return x
+        except OSError:
+            continue
     return None
+
+
+def secret_names() -> list[str]:
+    """File names (never contents) in Render's secret-files folder, for /api/health."""
+    try:
+        return sorted(repr(x.name) for x in SECRETS_DIR.iterdir())
+    except OSError:
+        return []
 
 
 def encode(path: Path) -> str:
@@ -71,7 +94,7 @@ def restore() -> list[str]:
         return []
     src = _secret_file()
     if src is None:
-        STATUS["errors"].append(f"no {SECRET_NAME} found")
+        STATUS["errors"].append(f"no {SECRET_NAME} found; files in {SECRETS_DIR}: {secret_names() or 'none'}")
         log.warning("models missing and no %s secret file found: %s", SECRET_NAME, sorted(missing))
         return []
     STATUS["secret_file"] = str(src)

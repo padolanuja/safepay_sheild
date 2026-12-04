@@ -240,3 +240,16 @@ def test_secret_file_survives_wrapped_paste(tmp_path, monkeypatch):
 
 def test_monitor_key_ignores_surrounding_spaces(keyed):
     assert keyed.get("/monitor?key=%20s3cret%20").status_code == 200
+
+
+def test_secret_file_found_under_another_name(tmp_path, monkeypatch):
+    import config
+    from safepay import model_files
+    (tmp_path / "fih26_models").write_text(model_files.encode(config.MULE_MODEL_PATH) + "\n", encoding="ascii")
+    monkeypatch.delenv("SAFEPAY_MODELS_SECRET", raising=False)
+    monkeypatch.setattr(model_files, "SECRETS_DIR", tmp_path)
+    monkeypatch.setattr(model_files, "_candidates", lambda: [tmp_path / "missing.txt"])
+    monkeypatch.setattr(config, "MULE_MODEL_PATH", tmp_path / "out" / "mule_model.joblib")
+    monkeypatch.setattr(config, "FRAUD_MODEL_PATH", tmp_path / "out" / "fraud_model.joblib")
+    assert model_files.restore() == ["mule_model.joblib"]
+    assert model_files.STATUS["errors"] == ["fraud_model.joblib: not in fih26_models.txt"]
