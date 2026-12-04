@@ -4,6 +4,7 @@ from pathlib import Path
 from flask import Blueprint, abort, current_app, jsonify, render_template, send_from_directory
 
 import config
+from safepay.access import require_monitor_key
 from safepay.i18n import strings
 
 bp = Blueprint("ui", __name__)        # registered without the /api prefix
@@ -29,11 +30,32 @@ def service_worker():
 @bp.get("/monitor")
 def monitor_page():
     """Laptop live view of every payment the server checks (opened by URL; not in the sidebar)."""
+    require_monitor_key()
     return render_template("monitor.html", page="monitor")
+
+
+@bp.get("/remote")
+def remote_page():
+    """Laptop remote: rings the phone and turns simulated device signals on (opened by URL only)."""
+    require_monitor_key()
+    return render_template("remote.html", page="remote")
+
+
+@bp.get("/.well-known/assetlinks.json")
+def assetlinks():
+    """Digital Asset Links for the Android app (Trusted Web Activity): lets it open without a browser bar.
+    static/well-known/assetlinks.json holds the app's package name and its signing key's SHA-256 fingerprint."""
+    path = Path(current_app.static_folder) / "well-known" / "assetlinks.json"
+    if not path.exists():
+        abort(404, description="not found")
+    resp = send_from_directory(path.parent, path.name, mimetype="application/json")
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 @api_bp.get("/monitor")
 def monitor_feed():
+    require_monitor_key()
     from safepay import monitor
     return jsonify(monitor.snapshot())
 

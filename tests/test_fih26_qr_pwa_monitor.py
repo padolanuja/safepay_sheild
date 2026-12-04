@@ -129,3 +129,96 @@ def test_phone_mode_is_phone_or_installed_app_only(mon):
     rules = [ln for ln in css.splitlines() if "phone-mode" in ln and "{" in ln and not ln.startswith("/*")]
     assert rules and all(ln.startswith('.phone-mode body[data-page="pay"]') for ln in rules)   # Pay page only
     assert ".phone-foot" in css.split("Phone mode")[1] and "phone-foot { display: none" not in css  # label stays
+
+
+# ------------------------------------------------- Render: models from a Secret File
+def test_models_restore_from_secret_file(tmp_path, monkeypatch):
+    import hashlib
+    import config
+    from safepay import model_files
+    secret = tmp_path / "fih26_models.txt"
+    secret.write_text("\n".join(model_files.encode(p) for p in (config.MULE_MODEL_PATH, config.FRAUD_MODEL_PATH)) + "\n",
+                      encoding="ascii")
+    assert secret.stat().st_size < 1_000_000                     # Render: 1 MB for all secret files
+    monkeypatch.setenv("SAFEPAY_MODELS_SECRET", str(secret))
+    monkeypatch.setattr(config, "MULE_MODEL_PATH", tmp_path / "m" / "mule_model.joblib")
+    monkeypatch.setattr(config, "FRAUD_MODEL_PATH", tmp_path / "m" / "fraud_model.joblib")
+    assert sorted(model_files.restore()) == ["fraud_model.joblib", "mule_model.joblib"]
+    for p in (config.MULE_MODEL_PATH, config.FRAUD_MODEL_PATH):
+        assert hashlib.sha256(p.read_bytes()).hexdigest() == config.MODEL_SHA256[p.name]
+    assert model_files.restore() == []                             # already present: nothing to do
+
+
+def test_tampered_secret_file_is_refused(tmp_path, monkeypatch):
+    import config
+    from safepay import model_files
+    name, sha, packed = model_files.encode(config.MULE_MODEL_PATH).split()
+    (tmp_path / "s.txt").write_text(f"{name} {'0' * 64} {packed}\n", encoding="ascii")
+    monkeypatch.setenv("SAFEPAY_MODELS_SECRET", str(tmp_path / "s.txt"))
+    monkeypatch.setattr(config, "MULE_MODEL_PATH", tmp_path / "mule_model.joblib")
+    assert model_files.restore() == [] and not config.MULE_MODEL_PATH.exists()
+
+
+def test_render_config_has_branch_and_no_secrets():
+    text = (ROOT / "render.yaml").read_text(encoding="utf-8")
+    assert "branch: feature/fih26-qr-pwa-monitor" in text and "SAFEPAY_MONITOR_KEY" in text and "sync: false" in text
+    ignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
+    assert "render_secrets/" in ignore and "fih26_models.txt" in ignore and "*.joblib" in ignore
+
+
+# ------------------------------------------------------ monitor key and the remote
+@pytest.fixture(scope="module")
+def keyed(tmp_path_factory):
+    from app import create_app
+    from safepay import seed
+    path = tmp_path_factory.mktemp("keyed") / "k.db"
+    seed.build(path)
+    app = create_app(db_path=path)
+    app.config.update(TESTING=True, MONITOR_KEY="s3cret")
+    return app.test_client()
+
+
+def test_laptop_pages_need_the_key_when_set(keyed):
+    for url in ("/monitor", "/remote", "/api/monitor", "/api/remote/state"):
+        assert keyed.get(url).status_code == 403, url
+        assert keyed.get(url + "?key=wrong").status_code == 403, url
+        assert keyed.get(url + "?key=s3cret").status_code == 200, url
+    assert keyed.get("/").status_code == 200                                  # the app itself stays open
+    assert keyed.get("/api/remote/commands?after=0").status_code == 200        # the phone polls without a key
+    body = {"cmd": "ring", "args": {"who": "unknown", "kind": "video"}}
+    assert keyed.post("/api/remote/command", json=body).status_code == 403    # strangers can't ring the phone
+    assert keyed.post("/api/remote/command", json=body, headers={"X-Monitor-Key": "s3cret"}).status_code == 200
+
+
+def test_remote_commands_are_validated_and_relayed(mon):
+    last = mon.get("/api/remote/commands?after=0").get_json()["last"]
+    assert mon.post("/api/remote/command", json={"cmd": "explode"}).status_code == 400
+    assert mon.post("/api/remote/command", json={"cmd": "ring", "args": {"who": "boss", "kind": "voice"}}).status_code == 400
+    assert mon.post("/api/remote/command", json={"cmd": "signal", "args": {"name": "screen_share_active", "on": True}}).status_code == 200
+    got = mon.get(f"/api/remote/commands?after={last}").get_json()["commands"]
+    assert [c["cmd"] for c in got] == ["signal"] and got[0]["args"] == {"name": "screen_share_active", "on": True}
+    mon.post("/api/remote/state", json={"screen": "form", "call": "video", "call_min": 3, "secret": "x"})
+    s = mon.get("/api/remote/state").get_json()
+    assert s["call"] == "video" and "secret" not in s and s["age_sec"] < 5
+    html = mon.get("/").get_data(as_text=True)
+    assert 'href="/remote"' not in html                                       # by URL only
+
+
+def test_monitor_shows_simulated_call_and_signals(mon, capsys):
+    body = {"user_id": 3, "payee_vpa": "parcel.customs.fee@demoupi", "amount": 500, "demo_signals": ["on_video_call"],
+            "situation": {**CALM, "on_video_call": 1, "call_duration_min": 34, "screen_share_active": 1}}
+    pre = mon.post("/api/assess", json=body, headers={"User-Agent": ANDROID}).get_json()
+    out = capsys.readouterr().out
+    assert "Device    video call, unknown number, 34 min; screen sharing on (simulated)" in out
+    p = next(x for x in mon.get("/api/monitor").get_json()["payments"] if x["id"] == pre["assessment_id"])
+    assert p["client"] == "phone" and p["device"]["on_call"] and "screen sharing on" in p["device"]["signals"]
+    mon.post("/api/scenarios/cleanup", json={"user_id": 3})
+
+
+def test_assetlinks_served_only_when_present(mon):
+    path = ROOT / "static/well-known/assetlinks.json"
+    r = mon.get("/.well-known/assetlinks.json")
+    if path.exists():
+        assert r.status_code == 200 and r.is_json and r.get_json()[0]["target"]["namespace"] == "android_app"
+    else:
+        assert r.status_code == 404

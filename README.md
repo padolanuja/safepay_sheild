@@ -118,7 +118,43 @@ Signal console and Risk analysis panel are hidden there. Desktop browsers are un
 Every payment checked by the server (phone or laptop) is printed in the server's terminal (payer,
 payee with masked UPI ID, amount, receiver risk, payment risk, action, answers, outcome) and listed
 on <http://localhost:5080/monitor>, which refreshes every 2 seconds. It keeps the newest 200 in
-memory only. Each entry says whether it came from a **phone** or a **laptop** browser.
+memory only. Each entry says whether it came from a **phone** or a **laptop** browser, and lists the
+simulated **device signals** sent with it (call type, caller, call length, screen sharing, …).
+
+## Laptop remote: ring the phone (`/remote`)
+
+In phone view the Signal console is hidden, so the laptop drives it: open `/remote` (by URL only) to
+ring the phone (unknown / international / saved contact, voice or video), set the call-clock speed,
+end the call, and turn on screen sharing, a remote-access app, a broken FD or "payee in contacts".
+The phone checks for commands every 1.5 s and uses the existing incoming-call screen and call clock;
+the green call pill shows during the call. Every signal reaches the engine as a simulated signal.
+
+When `SAFEPAY_MONITOR_KEY` is set (on Render), `/monitor` and `/remote` open only as
+`/monitor?key=…` and `/remote?key=…`, and only the key holder can send commands to the phone.
+
+## Deploy to Render (permanent HTTPS link)
+
+`render.yaml` deploys the `feature/fih26-qr-pwa-monitor` branch: one gunicorn worker (so `/monitor`
+and `/remote` see every phone), the demo database seeded at build time from fictional data only.
+
+- **Models (not in git).** Run `.\.venv\Scripts\python scripts\make_render_secrets.py`. It writes
+  `render_secrets\fih26_models.txt` (about 220 KB, git-ignored): both `.joblib` files compressed and
+  base64-encoded, each with its SHA-256. In Render: the service → Environment → **Secret Files** →
+  file name `fih26_models.txt`, paste the contents. At start-up `safepay/model_files.py` restores the
+  models and refuses any whose fingerprint doesn't match `config.MODEL_SHA256`. Render allows 1 MB of
+  secret files per service.
+- **Monitor key.** Environment → `SAFEPAY_MONITOR_KEY` = a long random value (never in git).
+- `payee_directory.csv` and the cut-offs are in git; `mule_v4.csv`, `fraud_v3.csv` and the demo CSVs
+  are not needed by the running app and are not uploaded.
+- Free plan: the service sleeps after 15 minutes without visits (the keep-alive pinger helps); a
+  restart or redeploy resets the demo data and empties `/monitor`.
+
+## Android app (APK)
+
+Made from the Render link with PWABuilder (Trusted Web Activity): name SafePay Shield, the shield
+icon, full screen. The app opens without a browser bar only when
+`/.well-known/assetlinks.json` (from `static/well-known/assetlinks.json`) lists the app's package
+name and the SHA-256 fingerprint of its signing key. Keep the signing key safe and out of git.
 
 ## Languages and privacy
 

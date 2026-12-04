@@ -57,6 +57,22 @@ def _payment(result: dict) -> dict:
             "text": f"{c['band'].upper()} ({'; '.join(parts)})"}
 
 
+def _device(result: dict) -> dict:
+    """The simulated device signals sent with this check (call, screen sharing, ...), as plain text."""
+    v = {k: (x or {}).get("value") for k, x in (result.get("inputs") or {}).items()}
+    parts, on_call = [], bool(v.get("on_video_call") or v.get("on_voice_call"))
+    if on_call:
+        who = ("saved contact" if v.get("caller_in_contacts") else
+               "international number" if v.get("caller_is_international") else "unknown number")
+        parts.append(f"{'video' if v.get('on_video_call') else 'voice'} call, {who}, {int(v.get('call_duration_min') or 0)} min")
+    for k, label in (("screen_share_active", "screen sharing on"), ("remote_access_app_installed_7d", "remote-access app installed"),
+                     ("fd_or_loan_liquidated_7d", "FD broken / loan taken"), ("payee_in_contacts", "payee saved in contacts")):
+        if v.get(k):
+            parts.append(label)
+    return {"on_call": on_call, "signals": parts,
+            "text": ("; ".join(parts) + " (simulated)") if parts else "no call, no device signals"}
+
+
 def _answers(answers: dict | None) -> dict | None:
     if not answers:
         return None
@@ -81,6 +97,7 @@ def _print(p: dict, step: str) -> None:
         f"  Amount    Rs {p['amount']:,.0f}",
         f"  Receiver  {p['receiver']['text']}",
         f"  Payment   {p['payment']['text']}",
+        f"  Device    {p['device']['text']}",
         f"  Action    {p['action']}" + (" -- the answers raised it" if p.get("answers_raised") else ""),
         f"  Answers   {_answers_text(p['answers'])}",
     ]
@@ -128,6 +145,7 @@ def record_check(conn, result: dict, *, assessment_id: int, pre_assessment_id: i
             "stage": result["stage"],
             "outcome": prev.get("outcome"),
             "simulated_signals": result["ui"].get("simulated_signals", []),
+            "device": _device(result),
         }
         _store(pid, p)
     _print(p, "first check" if result["stage"] == "pre_pause" else "after the safety questions")

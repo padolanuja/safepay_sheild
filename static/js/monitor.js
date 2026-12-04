@@ -5,6 +5,8 @@
   const $ = s => document.querySelector(s);
   const E = s => SP.esc(s == null ? "" : String(s));
   let seq = -1;
+  const KEY = new URLSearchParams(location.search).get("key");      // monitor key, when the server needs one
+  const FEED = "/api/monitor" + (KEY ? "?key=" + encodeURIComponent(KEY) : "");
 
   // The app's own badge colours: green / amber / red.
   const CLS = { low: "b-ALLOW", medium: "b-WARN", elevated: "b-WARN", high: "b-HOLD", ALLOW: "b-ALLOW", WARN: "b-WARN", HOLD: "b-HOLD" };
@@ -27,6 +29,7 @@
       <td style="white-space:nowrap">${SP.inr(p.amount)}</td>
       <td>${badge(r.level, lvl(r.level))}${r.score != null ? `<br><span class="small muted">score ${r.score.toFixed(4)}</span>` : ""}</td>
       <td>${badge(m.level, lvl(m.level))}<br><span class="small muted">${m.fraud_score != null ? `fraud ${m.fraud_score.toFixed(4)} · ` : ""}rules ${E(m.rule_band)}</span></td>
+      <td class="small">${p.device && p.device.signals.length ? `${E(p.device.signals.join("; "))}<br><span class="muted">simulated</span>` : '<span class="muted">none</span>'}</td>
       <td>${badge(p.decision, p.action)}${p.answers_raised ? '<br><span class="small muted">raised by the answers</span>' : ""}</td>
       <td class="small">${answers(p.answers)}</td>
       <td>${p.outcome ? E(p.outcome) : '<span class="muted">open</span>'}</td>
@@ -35,14 +38,14 @@
 
   function render(d) {
     const head = `<thead><tr><th>Time</th><th>Payer</th><th>Payee</th><th>Amount</th><th>Receiver risk</th>
-      <th>Payment risk</th><th>Action taken</th><th>Answers</th><th>Outcome</th></tr></thead>`;
+      <th>Payment risk</th><th>Device signals</th><th>Action taken</th><th>Answers</th><th>Outcome</th></tr></thead>`;
     $("#monTable").innerHTML = head + `<tbody>${d.payments.length ? d.payments.map(row).join("")
-      : '<tr><td colspan="9" class="muted">No payments yet. Make a payment on the phone and it appears here.</td></tr>'}</tbody>`;
+      : '<tr><td colspan="10" class="muted">No payments yet. Make a payment on the phone and it appears here.</td></tr>'}</tbody>`;
   }
 
   async function poll() {
     try {
-      const d = await SP.api("GET", "/api/monitor");
+      const d = await SP.api("GET", FEED);
       if (d.seq !== seq) { seq = d.seq; render(d); }
       $("#monStatus").textContent = `Live · updated ${new Date().toLocaleTimeString()}`;
     } catch (e) {

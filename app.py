@@ -14,7 +14,7 @@ from flask import Flask, jsonify
 from werkzeug.exceptions import HTTPException
 
 import config
-from safepay import db
+from safepay import db, model_files
 from safepay.api import register_blueprints
 from safepay.assess import ModelUnavailable, NotFound
 from safepay.fraud.model import FraudModel
@@ -27,11 +27,13 @@ def create_app(db_path=None) -> Flask:
     app = Flask(__name__)
     app.config["DB_PATH"] = str(db_path or config.DB_PATH)
     app.json.ensure_ascii = False      # Hindi and Marathi text in responses
+    app.config["MONITOR_KEY"] = config.MONITOR_KEY  # laptop-only pages need ?key= when set
     if Path(app.config["DB_PATH"]).exists():
         with db.session(app.config["DB_PATH"]) as _c:
             db.migrate(_c)             # add new columns to an older database
 
-    # ---- models (loaded once)
+    # ---- models (loaded once). On Render they are restored from a Secret File first.
+    model_files.restore()
     try:
         app.config["MULE_MODEL"] = load_mule_model()
         app.config["MULE_MODEL_ERROR"] = None

@@ -19,10 +19,10 @@ def _close_db(_exc=None):
 
 def register_blueprints(app: Flask) -> None:
     from safepay.api import (alerts, assess, dashboard, feedback, health, history, lab, metrics, mule, payees,
-                             payments, scenarios, trust, ui, users)
+                             payments, remote, scenarios, trust, ui, users)
 
     app.teardown_appcontext(_close_db)
     for bp in (health.bp, users.bp, payees.bp, mule.bp, assess.bp, payments.bp, history.bp, trust.bp,
-               feedback.bp, scenarios.bp, metrics.bp, alerts.bp, dashboard.bp, lab.bp, ui.api_bp):
+               feedback.bp, scenarios.bp, metrics.bp, alerts.bp, dashboard.bp, lab.bp, remote.bp, ui.api_bp):
         app.register_blueprint(bp, url_prefix="/api")
     app.register_blueprint(ui.bp)      # pages: /, /dashboard, /evaluation, /settings

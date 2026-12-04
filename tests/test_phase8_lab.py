@@ -125,7 +125,9 @@ def test_what_if_base_matches_assess_and_probes_only_active_signals(lab):
     assert {"no_call", "typed_vpa", "calm_typing", "no_app_switch"} <= ids
     assert not ids & {"no_screen_share", "no_remote_app", "no_fd", "daytime"}      # not active -> not probed
     no_call = next(p for p in w["probes"] if p["id"] == "no_call")
-    assert no_call["delta"] < 0                       # removing the unknown call lowers the risk level
+    # Removing the unknown call never raises the risk level. (It is the higher of the rules' and the fraud
+    # model's levels, so when the fraud model's is higher, e.g. depending on the clock, it stays the same.)
+    assert no_call["delta"] <= 0
     assert [s["amount"] for s in w["amount_sweep"]] == sorted(s["amount"] for s in w["amount_sweep"])
 
 

@@ -21,6 +21,15 @@ DB_PATH = Path(os.environ.get("SAFEPAY_DB_PATH", DATA_DIR / "safepay.db"))
 # itself needs only the small payee directory built from them (scripts/build_payee_directory.py).
 MULE_MODEL_PATH = MODELS_DIR / "mule_model.joblib"        # receiver: is this a mule account?
 FRAUD_MODEL_PATH = MODELS_DIR / "fraud_model.joblib"      # payment: made by a victim of fraud?
+# SHA-256 of the exact model files. On Render the models come from a Secret File
+# (safepay/model_files.py) and are written only if they match these fingerprints.
+MODEL_SHA256 = {
+    "mule_model.joblib": "cc727d677b31ebbc6fc1d54bbbc221096720d76c9892517626f645fc23e0d353",
+    "fraud_model.joblib": "dbaf0d2e082abf9666c07c645bdb6b1eaacd416df8a1993a423de03fbad9637c",
+}
+# Laptop-only pages (/monitor, /remote) and remote commands need ?key=<MONITOR_KEY> when this is set
+# (set it in Render's dashboard). Unset locally, so they stay open on localhost.
+MONITOR_KEY = os.environ.get("SAFEPAY_MONITOR_KEY", "")
 FIH26_DIR = DATA_DIR / "fih26"
 MULE_SCORES_CSV = FIH26_DIR / "mule_v4.csv"               # account_id, score (all 172,260 accounts)
 FRAUD_SCORES_CSV = FIH26_DIR / "fraud_v3.csv"             # txn_id, score (top 1,000,000 of 12,079,884 debits)

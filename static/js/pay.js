@@ -274,6 +274,36 @@
     });
   }
 
+  // ------------------------------------------------------------------ remote control (phone view / installed app)
+  // In phone view the Signal console is hidden, so the laptop's /remote page rings this phone and turns the
+  // simulated device signals on. Commands drive the same controls the console uses; nothing else changes.
+  const REMOTE_SIGNALS = ["screen_share_active", "remote_access_app_installed_7d", "payee_in_contacts", "fd_or_loan_liquidated_7d"];
+  const remote = { after: null };
+  function applyRemote(c) {
+    const a = c.args || {};
+    if (c.cmd === "ring") {
+      $("#ringWho").value = a.who; $("#ringKind").value = a.kind; ring();
+      if (navigator.vibrate) navigator.vibrate([400, 200, 400, 200, 400]);
+    } else if (c.cmd === "end_call") { hideOverlay(); setCallType("none"); }
+    else if (c.cmd === "signal") {
+      const i = $("#" + a.name);
+      if (i && i.checked !== !!a.on) { i.checked = !!a.on; i.dispatchEvent(new Event("change")); }
+    } else if (c.cmd === "speed") { const b = document.querySelector(`#callSpeed button[data-val="${a.value}"]`); if (b) b.click(); }
+    else if (c.cmd === "reset") { hideOverlay(); setCallType("none"); REMOTE_SIGNALS.forEach(id => ($("#" + id).checked = false)); }
+  }
+  async function remotePoll() {
+    try {
+      const d = await SP.api("GET", "/api/remote/commands?after=" + (remote.after || 0));
+      if (remote.after === null) remote.after = d.last;              // don't replay commands sent before the app opened
+      else if (d.last < remote.after) remote.after = 0;              // server restarted: start counting again
+      else { d.commands.forEach(applyRemote); remote.after = d.last; }
+      const signals = {}; REMOTE_SIGNALS.forEach(id => (signals[id] = $("#" + id).checked));
+      await SP.api("POST", "/api/remote/state", { screen: st.screen, call: st.callType, call_min: callMinutes(),
+        user: SP.userId, lang: SP.lang, signals });
+    } catch (e) { /* offline for a moment: keep polling */ }
+    setTimeout(remotePoll, 1500);
+  }
+
   // ------------------------------------------------------------------ phone screens
   const screen = () => $("#screen");
   function stopTimer() {
@@ -860,6 +890,7 @@
     setTab("explain");
     renderForm();
     log("Signal console ready: live capture on", "info");
+    if (document.documentElement.classList.contains("phone-mode")) remotePoll();
     setInterval(tick, 500);
     SP.on("lang", () => { renderPresets(); rerenderScreen(); renderWhy(); });
     SP.on("user", () => {
