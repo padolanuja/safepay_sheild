@@ -45,7 +45,7 @@ def _secret_file() -> Path | None:
         if p.is_file():
             return p
     try:
-        others = sorted(x for x in SECRETS_DIR.iterdir() if x.is_file() and x.stat().st_size < 2_000_000)
+        others = sorted(x for x in SECRETS_DIR.rglob("*") if x.is_file() and x.stat().st_size < 2_000_000)
     except OSError:
         return None
     for x in others:
@@ -60,7 +60,8 @@ def _secret_file() -> Path | None:
 def secret_names() -> list[str]:
     """File names (never contents) in Render's secret-files folder, for /api/health."""
     try:
-        return sorted(repr(x.name) for x in SECRETS_DIR.iterdir())
+        return sorted(f"{x.relative_to(SECRETS_DIR)} ({'dir' if x.is_dir() else f'{x.stat().st_size} bytes'})"
+                      for x in SECRETS_DIR.rglob("*"))
     except OSError:
         return []
 
