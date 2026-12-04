@@ -1,9 +1,11 @@
-"""Load and validate the provided mule model (read-only; never retrained).
+"""Load and validate a provided model (read-only; never retrained).
 
-The pkl is a joblib dict {model, features, threshold}. We refuse to use it unless:
-  * the model is a fitted classifier with classes [0, 1],
-  * the stored feature list equals config.MULE_FEATURES, and
-  * model.feature_names_in_ has the same names in the same order.
+Each model file is a joblib dict {"model", "features"} saved with scikit-learn 1.6.1. We refuse to
+use it unless:
+  * a scikit-learn version mismatch warning is NOT raised while loading,
+  * the model is a fitted classifier with classes [0, 1], and
+  * the stored feature list and model.feature_names_in_ both equal the expected list, in order.
+Used for both the mule model and the fraud model.
 """
 from __future__ import annotations
 
@@ -16,31 +18,36 @@ import config
 
 
 class MuleModelError(RuntimeError):
-    """Raised when the mule model is missing or doesn't match the expected contract."""
+    """Raised when a model file is missing or doesn't match the expected contract."""
 
 
-def load_mule_model(path: Path | None = None) -> dict:
-    path = Path(path or config.MULE_MODEL_PATH)
+ModelError = MuleModelError
+
+
+def load_bundle(path: Path, expected_features: list[str]) -> dict:
+    path = Path(path)
     if not path.exists():
-        raise MuleModelError(f"mule model not found: {path}")
+        raise ModelError(f"model not found: {path}")
     with warnings.catch_warnings():
         # A version mismatch must stop us, not just print a warning.
         warnings.simplefilter("error", category=UserWarning)
         try:
             bundle = joblib.load(path)
         except UserWarning as w:  # sklearn InconsistentVersionWarning subclasses UserWarning
-            raise MuleModelError(f"scikit-learn version mismatch while loading {path.name}: {w}") from w
+            raise ModelError(f"scikit-learn version mismatch while loading {path.name}: {w}") from w
 
-    if not isinstance(bundle, dict) or not {"model", "features", "threshold"} <= set(bundle):
-        raise MuleModelError("pkl must be a dict with keys model, features, threshold")
+    if not isinstance(bundle, dict) or not {"model", "features"} <= set(bundle):
+        raise ModelError(f"{path.name} must be a dict with keys model, features")
     model, feats = bundle["model"], list(bundle["features"])
     names_in = list(getattr(model, "feature_names_in_", []))
-    if feats != config.MULE_FEATURES:
-        raise MuleModelError(f"stored feature list {feats} != config.MULE_FEATURES")
-    if names_in != config.MULE_FEATURES:
-        raise MuleModelError(f"model.feature_names_in_ {names_in} != config.MULE_FEATURES (order matters)")
+    if feats != expected_features:
+        raise ModelError(f"{path.name}: stored feature list {feats} != expected {expected_features}")
+    if names_in != expected_features:
+        raise ModelError(f"{path.name}: model.feature_names_in_ {names_in} != expected (order matters)")
     if list(getattr(model, "classes_", [])) != [0, 1]:
-        raise MuleModelError(f"expected classes [0, 1], got {getattr(model, 'classes_', None)}")
-    if float(bundle["threshold"]) != config.MULE_THRESHOLD:
-        raise MuleModelError(f"pkl threshold {bundle['threshold']} != config.MULE_THRESHOLD")
-    return {"model": model, "features": feats, "threshold": float(bundle["threshold"])}
+        raise ModelError(f"{path.name}: expected classes [0, 1], got {getattr(model, 'classes_', None)}")
+    return {"model": model, "features": feats, "path": path.name}
+
+
+def load_mule_model(path: Path | None = None) -> dict:
+    return load_bundle(path or config.MULE_MODEL_PATH, config.MULE_FEATURES)

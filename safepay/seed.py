@@ -4,12 +4,12 @@ Rebuilds data/safepay.db from scratch. Contents:
   * 4 fictional payers with 90 days of synthetic payment history (seed 42),
     relative to the time of seeding. Re-seed before a demo.
   * Payees of three kinds (payees.history_source):
-      - rbih_derived:   8 payees whose histories are real RBIH accounts, pseudonymised
-                        (data/demo/*, built by scripts/build_demo_payees.py). Their mule
-                        labels and scores are recorded in the provenance JSON.
-      - synthetic_demo: brand-new payees with fewer than MULE_MIN_HISTORY_TXNS
-                        transactions. The mule model is never called for them.
-      - none:           everyday payees with no history at all.
+      - fih26_demo:       made-up UPI IDs linked to the 20 FIH26 demo accounts in
+                          demo_payees.csv (10 high, 10 low mule scores), with approximate
+                          reason features (data/fih26/payee_directory.csv).
+      - fih26_score_only: 3 medium accounts picked from mule_v4.csv (score only, no reasons).
+      - none:             brand-new and everyday payees not linked to any scored account; the
+                          receiver check reports "not enough history" for them.
   * Trusted contacts (with and without consent), trusted beneficiaries, a planned payment.
   * The 13 demo scenarios, each with its inputs and expected decision(s).
 """
@@ -34,29 +34,18 @@ USERS = [
     (4, "Kamala Iyer", 70, "en", 240, 320_000),
 ]
 
-# RBIH-derived payees: demo_role -> (vpa, display name, type)
-RBIH_PAYEES = {
-    "mule_high_a":      ("alpha.growth.desk@demoupi", "Alpha Growth Desk", "P2P"),
-    "mule_high_b":      ("phone.resale.hub@demoupi", "Phone Resale Hub", "P2P"),
-    "mule_elevated":    ("daniel.m.uk@demoupi", "Daniel M", "P2P"),
-    "clean_p2p_family": ("lata.deshmukh@demobank", "Lata Deshmukh (mother)", "P2P"),
-    "clean_p2p_rent":   ("suresh.landlord@demobank", "Suresh Pillai (landlord)", "P2P"),
-    "clean_p2p_misc":   ("nikhil.kulkarni@demobank", "Nikhil Kulkarni (nephew)", "P2P"),
-    "clean_merchant_a": ("citycare.hospital@demomerchant", "City Care Hospital", "P2M"),
-    "clean_merchant_b": ("freshmart.grocery@demomerchant", "Fresh Mart Grocery", "P2M"),
-}
-
-# Brand-new payees: vpa -> (display name, vpa_age_days, list of (days_ago, D/C, amount))
-# All have fewer than MULE_MIN_HISTORY_TXNS transactions -> mule status "insufficient_history".
+# Brand-new payees: vpa -> (display name, vpa_age_days). Not linked to any scored account,
+# so the receiver check has nothing to go on ("insufficient_history").
 NEW_PAYEES = {
-    "verify.desk.2291@demoupi": ("Verification Desk", 3, [(2, "C", 1.0), (1, "C", 10.0)]),
-    "kyc.update.cell@demoupi":  ("KYC Update Cell", 2, [(1, "C", 1.0)]),
-    "task.rewards.hr@demoupi":  ("Task Rewards HR", 4, [(3, "C", 200.0), (2, "C", 500.0), (1, "D", 450.0)]),
-    "quick.settle.77@demoupi":  ("Quick Settle", 5, [(4, "C", 1.0)]),
-    "rohan.friend@demobank":    ("Rohan Joshi (friend)", 9, []),
+    "verify.desk.2291@demoupi": ("Verification Desk", 3),
+    "kyc.update.cell@demoupi":  ("KYC Update Cell", 2),
+    "task.rewards.hr@demoupi":  ("Task Rewards HR", 4),
+    "quick.settle.77@demoupi":  ("Quick Settle", 5),
+    "rohan.friend@demobank":    ("Rohan Joshi (friend)", 9),
 }
 
-# Everyday payees in the payers' own histories (no transaction history stored for them).
+# Everyday payees in the payers' own histories. Those also in the payee directory are linked to a
+# low-risk FIH26 account there; the others have no score.
 EVERYDAY_PAYEES = {
     "milk.dairy@demomerchant": ("Gokul Dairy", "P2M"),
     "power.bill@demomerchant": ("State Power Bill", "P2M"),
@@ -123,12 +112,13 @@ def ans(know, guiding, purpose, checklist=()):
 SCENARIOS = [
     (1, "Ramesh, 62: digital arrest",
      "2-hour video call with an unknown number, 'government verification', FD broken, says no one "
-     "is guiding him. The payee is brand new (2 transactions), so the mule check has nothing to go on.",
+     "is guiding him. The payee is brand new and not linked to a scored account, so the mule check has "
+     "nothing to go on.",
      1, "verify.desk.2291@demoupi", 95_000,
      sit(on_video_call=1, call_duration_min=120, session_duration_sec=240, hesitation_events=5,
          segmented_typing=1, app_switches=4, vpa_pasted=1, fd_or_loan_liquidated_7d=1, hour_of_day=15),
      ans("unsure", "no", "govt_fine_verification"), [], ["HOLD"],
-     "Key differentiator: mule status insufficient_history; caught by coercion alone."),
+     "Key differentiator: mule status insufficient_history; caught by the payment check alone."),
     (2, "Fake KYC update",
      "Unknown voice call, screen sharing on, remote-access app installed this week.",
      4, "kyc.update.cell@demoupi", 35_000,
@@ -141,7 +131,7 @@ SCENARIOS = [
      sit(session_duration_sec=40, hour_of_day=21),
      ans("yes", "no", "investment"),
      [{"minutes_ago": 300, "amount": 10_000}, {"minutes_ago": 120, "amount": 25_000}],
-     ["HOLD", "WARN"], "Mule (high, RBIH-derived) + escalation."),
+     ["HOLD", "WARN"], "Mule (high, FIH26 demo account) + escalation."),
     (4, "Job/task scam: escalating task fees",
      "Young user paying small, rising 'task fees' to a new payee.",
      2, "task.rewards.hr@demoupi", 3_000,
@@ -150,14 +140,15 @@ SCENARIOS = [
      [{"minutes_ago": 180, "amount": 200}, {"minutes_ago": 120, "amount": 500},
       {"minutes_ago": 60, "amount": 1_500}],
      ["WARN", "HOLD"],
-     "Escalation pattern (splitting floor guarantees at least WARN). HOLD accepted: the post-pause model "
-     "scores 0.999, but 'job_task_fee' appears only on coerced rows in the synthetic data, so that score "
-     "is optimistic. With purpose 'other' it is still HOLD (0.963)."),
+     "Escalation pattern (splitting floor guarantees at least WARN). HOLD accepted: the fraud model puts "
+     "a fourth, larger payment to a new payee within a few hours in its top 1%."),
     (5, "Romance scam",
-     "No call, large amount to a new payee, purpose 'family'. The payee scores elevated on the mule model.",
+     "No call, large amount to a new payee, purpose 'family'. The payee scores medium on the mule model.",
      2, "daniel.m.uk@demoupi", 60_000,
      sit(session_duration_sec=70, hour_of_day=23),
-     ans("yes", "no", "family"), [], ["WARN"], "Elevated mule + unusual amount."),
+     ans("yes", "no", "family"), [], ["WARN", "HOLD"],
+     "Medium mule + unusual amount. HOLD accepted: the fraud model puts this first payment of about 26x "
+     "the usual amount in its top 1% (strong signs of a scam payment)."),
     (6, "Splitting: 5 x Rs 19,999 in 20 minutes",
      "Fifth payment of Rs 19,999 to the same new payee within 20 minutes.",
      4, "quick.settle.77@demoupi", 19_999,
@@ -166,7 +157,7 @@ SCENARIOS = [
      [{"minutes_ago": m, "amount": 19_999} for m in (20, 15, 10, 5)],
      ["WARN", "HOLD"], "Splitting just under a round limit."),
     (7, "Genuine: hospital bill",
-     "Large payment to a new merchant (a real low-risk RBIH-derived account), no call.",
+     "Large payment to a new merchant (a low-risk FIH26 demo account), no call.",
      1, "citycare.hospital@demomerchant", 85_000,
      sit(session_duration_sec=90, hesitation_events=1, hour_of_day=10),
      ans("yes", "no", "medical"), [], ["WARN"], "Hard negative: WARN, not HOLD."),
@@ -181,8 +172,8 @@ SCENARIOS = [
      sit(payee_in_contacts=1, hour_of_day=9, simulated_day_of_month=5),
      ans("yes", "no", "rent_fees"), [], ["ALLOW"], "Planned payment + trusted beneficiary."),
     (10, "Genuine payer paying a mule account",
-     "Buying a second-hand phone; no coercion signals; the payee scores high on the mule model.",
-     2, "phone.resale.hub@demoupi", 8_000,
+     "Buying a second-hand phone; no pressure signals; the payee scores high on the mule model.",
+     2, "phone.resale.hub@demoupi", 4_000,
      sit(session_duration_sec=55, hour_of_day=18),
      ans("no", "no", "bills_shopping"), [], ["WARN"], "Mule warning only."),
     (11, "Everyday grocery payment",
@@ -195,7 +186,7 @@ SCENARIOS = [
      3, "rohan.friend@demobank", 500,
      sit(session_duration_sec=30, payee_in_contacts=1, hour_of_day=22),
      ans("yes", "no", "bills_shopping"), [], ["ALLOW"],
-     "Mule status insufficient_history; decided on coercion signals only, and the explanation says so."),
+     "Receiver not checked (UPI ID not linked to a scored account); decided on the payment check only, and the explanation says so."),
     (13, "Trusted beneficiary, but screen sharing is on",
      "Paying a trusted nephew while an unknown caller has screen sharing running.",
      1, "nikhil.kulkarni@demobank", 20_000,
@@ -223,13 +214,18 @@ def _user_history(rng, now):
     return rows
 
 
+def _directory() -> pd.DataFrame:
+    if not config.PAYEE_DIRECTORY_CSV.exists():
+        raise SystemExit(f"missing {config.PAYEE_DIRECTORY_CSV}: run scripts/build_payee_directory.py first")
+    return pd.read_csv(config.PAYEE_DIRECTORY_CSV)
+
+
+REASON_COLS = ("quick_out", "night_share", "age_days", "senders", "receivers")
+
+
 def build(db_path=None) -> dict:
     db_path = db_path or config.DB_PATH
-    if not config.DEMO_PAYEE_HISTORIES.exists():
-        raise SystemExit(f"missing {config.DEMO_PAYEE_HISTORIES}: run scripts/build_demo_payees.py first")
-    prov = json.loads(config.DEMO_PAYEE_PROVENANCE.read_text())["payees"]
-    if set(prov) != set(RBIH_PAYEES):
-        raise SystemExit(f"provenance roles {sorted(prov)} != expected {sorted(RBIH_PAYEES)}")
+    directory = _directory()
 
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -242,30 +238,23 @@ def build(db_path=None) -> dict:
     db.init_schema(conn)
     with conn:
         # ---- payees
-        hist = pd.read_csv(config.DEMO_PAYEE_HISTORIES)
-        for role, (vpa, name, ptype) in RBIH_PAYEES.items():
-            h = hist[hist.payee_key == role]
-            ts = pd.to_datetime(h.transaction_timestamp)
-            age = int((ts.max() - ts.min()).days) + 1
-            conn.execute("INSERT INTO payees VALUES (?,?,?,?,?,?,?,?)",
-                         (vpa, name, ptype, age, 0, 1, "rbih_derived", role))
-            conn.executemany(
-                "INSERT INTO payee_transactions (payee_vpa, ts, txn_type, amount, counterparty_id, channel, mcc_code)"
-                " VALUES (?,?,?,?,?,?,?)",
-                [(vpa, r.transaction_timestamp, r.txn_type, float(r.amount), r.counterparty_id, r.channel,
-                  int(r.mcc_code)) for r in h.itertuples()])
-        for vpa, (name, age, txns) in NEW_PAYEES.items():
-            assert len(txns) < config.MULE_MIN_HISTORY_TXNS
-            conn.execute("INSERT INTO payees VALUES (?,?,?,?,?,?,?,?)",
-                         (vpa, name, "P2P", age, 0, int(bool(txns)), "synthetic_demo" if txns else "none", None))
-            conn.executemany(
-                "INSERT INTO payee_transactions (payee_vpa, ts, txn_type, amount, counterparty_id, channel)"
-                " VALUES (?,?,?,?,?,?)",
-                [(vpa, _iso(now - timedelta(days=d)), t, a, f"cp_new_{i}", "UPC" if t == "C" else "UPD")
-                 for i, (d, t, a) in enumerate(txns)])
+        for r in directory.itertuples():
+            vals = {c: getattr(r, c) for c in REASON_COLS}
+            has_reasons = any(pd.notna(v) for v in vals.values())
+            reasons = json.dumps({k: float(v) for k, v in vals.items() if pd.notna(v)}) if has_reasons else None
+            age = int(r.age_days) if pd.notna(r.age_days) else None
+            conn.execute("INSERT INTO payees VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                         (r.vpa, r.display_name, r.payee_type, age, 0, 1,
+                          "fih26_demo" if has_reasons else "fih26_score_only", r.demo_role, r.account_id,
+                          float(r.mule_score), reasons))
+        for vpa, (name, age) in NEW_PAYEES.items():
+            conn.execute("INSERT INTO payees VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                         (vpa, name, "P2P", age, 0, 0, "none", None, None, None, None))
+        known = set(directory.vpa)
         for vpa, (name, ptype) in EVERYDAY_PAYEES.items():
-            conn.execute("INSERT INTO payees VALUES (?,?,?,?,?,?,?,?)",
-                         (vpa, name, ptype, 1500, 0, 0, "none", None))
+            if vpa not in known:
+                conn.execute("INSERT INTO payees VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                             (vpa, name, ptype, 1500, 0, 0, "none", None, None, None, None))
 
         # ---- users + their payment history
         hist_rows = _user_history(rng, now)
@@ -304,7 +293,7 @@ def build(db_path=None) -> dict:
                           json.dumps(prior), json.dumps(expected), note))
 
     counts = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in
-              ("users", "payees", "payee_transactions", "user_transactions", "trusted_contacts",
+              ("users", "payees", "user_transactions", "trusted_contacts",
                "trusted_beneficiaries", "planned_payments", "scenarios")}
     conn.close()
     return counts

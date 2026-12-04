@@ -1,5 +1,7 @@
 """Risk fusion engine: a documented decision matrix, not one opaque score.
 
+"coercion" below is the payer-side payment check: the warning rules combined with the FIH26 fraud
+model (safepay/coercion/scoring.py); the name is kept from the earlier design.
 Rows are checked top to bottom; the first match sets the base decision.
     R1  any counted SEVERE coercion indicator                    -> HOLD
     R2  coercion band high (any mule status)                     -> HOLD

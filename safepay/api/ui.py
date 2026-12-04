@@ -1,5 +1,7 @@
 """Page routes for the frontend, translations and generated report images."""
-from flask import Blueprint, abort, jsonify, render_template, send_from_directory
+from pathlib import Path
+
+from flask import Blueprint, abort, current_app, jsonify, render_template, send_from_directory
 
 import config
 from safepay.i18n import strings
@@ -13,6 +15,27 @@ PAGES = {"pay": "pay.html", "dashboard": "dashboard.html", "evaluation": "evalua
 @bp.get("/")
 def pay():
     return render_template("pay.html", page="pay")
+
+
+@bp.get("/sw.js")
+def service_worker():
+    """Service worker for the installable app. Served from the site root so its scope can be "/"."""
+    resp = send_from_directory(Path(current_app.static_folder) / "js", "sw.js", mimetype="text/javascript")
+    resp.headers["Cache-Control"] = "no-cache"
+    resp.headers["Service-Worker-Allowed"] = "/"
+    return resp
+
+
+@bp.get("/monitor")
+def monitor_page():
+    """Laptop live view of every payment the server checks (opened by URL; not in the sidebar)."""
+    return render_template("monitor.html", page="monitor")
+
+
+@api_bp.get("/monitor")
+def monitor_feed():
+    from safepay import monitor
+    return jsonify(monitor.snapshot())
 
 
 @bp.get("/<page>")

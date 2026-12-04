@@ -32,7 +32,7 @@ def summary():
                 indicators[i["id"]] += 1
         recent.append({"id": r["id"], "created_at": r["created_at"], "stage": r["stage"], "decision": r["decision"],
                        "amount": r["amount"], "payee": r["payee_vpa_masked"],
-                       "coercion_score": coercion.get("coercion_score")})
+                       "risk_level": coercion.get("risk_level")})   # 0-100 display scale, not a probability
     return jsonify(
         assessments=n,
         by_decision={d: by_decision.get(d, 0) for d in ("ALLOW", "WARN", "HOLD")},

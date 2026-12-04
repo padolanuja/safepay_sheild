@@ -4,7 +4,7 @@ Built from user_transactions. Deviations add CONTEXT to an explanation; they nev
 establish coercion on their own (they don't feed the rule score; only the derived
 ML inputs below do, as the dataset defines them).
 
-Also derives the payment-relationship and velocity inputs the coercion model needs:
+Also derives the payment-relationship and velocity inputs the warning rules use:
     payee_is_new                first payment to this payee was < NEW_PAYEE_DAYS ago, or never
     new_payee_txns_24h          earlier payments in the last 24 h to payees that were new then
     amount_sent_new_payees_24h  their total
@@ -23,7 +23,8 @@ def load_history(conn, user_id: int, before: datetime) -> pd.DataFrame:
     df = pd.read_sql("SELECT payee_vpa, payee_type, amount, ts, source FROM user_transactions "
                      "WHERE user_id = ? AND ts < ? ORDER BY ts", conn,
                      params=(user_id, before.strftime("%Y-%m-%dT%H:%M:%S")))
-    df["ts"] = pd.to_datetime(df["ts"])
+    # ISO 8601 accepts both "2026-11-25T15:14:31" (app/seed rows) and "2026-11-25 15:14:31" (SQLite datetime()).
+    df["ts"] = pd.to_datetime(df["ts"], format="ISO8601")
     return df
 
 

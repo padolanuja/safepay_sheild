@@ -1,6 +1,7 @@
 """Endpoints that let judges probe the system instead of watching presets.
 
-GET  /api/lab/random?n=1&balanced=1&seed=   score random HELD-OUT test rows live (truth revealed after)
+GET  /api/lab/random?n=1&balanced=1&seed=   PAUSED: the Blind Test Lab needs labelled held-out FIH26 rows
+                                             (the old synthetic coercion rows and model were removed). Returns 503.
 POST /api/lab/what-if                        same body as /api/assess: re-runs the real pipeline with one
                                              signal changed at a time ("what would change this decision?")
 
@@ -28,6 +29,8 @@ def lab_random():
     if not 1 <= n <= 1000:
         abort(400, description="n must be between 1 and 1000")
     balanced = request.args.get("balanced", "0") in ("1", "true", "yes")
+    if current_app.config.get("COERCION_MODEL") is None:
+        abort(503, description="The Blind Test Lab is paused: it needs labelled held-out FIH26 test rows.")
     try:
         out = draw(current_app.config["COERCION_MODEL"], n, seed=seed, balanced=balanced)
     except LabUnavailable as e:
@@ -62,7 +65,7 @@ PROBES = [
      lambda s: {**s, "payee_in_contacts": 1}),
     ("no_fd", "If no FD had been broken this week", lambda s: s["fd_or_loan_liquidated_7d"],
      lambda s: {**s, "fd_or_loan_liquidated_7d": 0}),
-    ("daytime", "If it were 2 pm instead", lambda s: s.get("hour_of_day") is not None and s["hour_of_day"] in (23, 0, 1, 2, 3, 4, 5),
+    ("daytime", "If it were 2 pm instead", lambda s: s.get("hour_of_day") is not None and (s["hour_of_day"] >= 22 or s["hour_of_day"] <= 8),
      lambda s: {**s, "hour_of_day": 14}),
 ]
 
@@ -77,12 +80,13 @@ def what_if():
     cfg, conn = current_app.config, get_db()
 
     def run(situation, amount=None):
-        r = run_assess(conn, cfg["MULE_PREDICTOR"], cfg["COERCION_MODEL"], user_id=b["user_id"],
+        r = run_assess(conn, cfg["MULE_PREDICTOR"], cfg["FRAUD_MODEL"], user_id=b["user_id"],
                        payee_vpa=b.get("payee_vpa"), amount=amount if amount is not None else b.get("amount"),
                        situation=situation, stage="pre_pause", payee_type=b.get("payee_type"))
-        return {"decision": r["decision"], "coercion_score": r["coercion"]["coercion_score"],
+        # risk_level: the payment check on the 0-100 display scale (not a probability)
+        return {"decision": r["decision"], "risk_level": r["coercion"]["risk_level"],
                 "band": r["coercion"]["band"], "matrix_row": r["fusion"]["matrix_row"],
-                "ml_probability": r["coercion"]["ml"].get("ml_probability")}
+                "fraud_probability": r["coercion"].get("fraud_probability")}
 
     sit = b["situation"]
     base = run(sit)
@@ -95,7 +99,7 @@ def what_if():
         except Exception:  # noqa: BLE001 - a probe that can't run is skipped, never guessed
             continue
         probes.append({"id": pid, "label": label, **r,
-                       "delta": round(r["coercion_score"] - base["coercion_score"], 4),
+                       "delta": round(r["risk_level"] - base["risk_level"], 1),
                        "flips": r["decision"] != base["decision"]})
     probes.sort(key=lambda p: p["delta"])
 

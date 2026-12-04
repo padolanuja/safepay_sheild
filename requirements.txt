@@ -1,16 +1,15 @@
 # SafePay Shield — pinned where it matters.
-# scikit-learn MUST stay at 1.6.1: safepay_mule_model.pkl was saved with it, and newer
-# versions raise InconsistentVersionWarning (results not guaranteed).
+# scikit-learn MUST stay at 1.6.1: models/mule_model.joblib and models/fraud_model.joblib were saved with
+# it, and newer versions raise InconsistentVersionWarning (results not guaranteed).
 scikit-learn==1.6.1
 numpy>=1.26,<2.6
 pandas>=2.2
 joblib>=1.4
-pyarrow>=15          # reading the RBIH parquet files
 flask>=3.0
-shap>=0.46           # explanations; a documented fallback is used if it is missing
-matplotlib>=3.8      # report charts
+shap>=0.46           # orders the fraud model's reasons
+matplotlib>=3.8      # brings Pillow, used by scripts/make_app_icons.py and scripts/make_test_qr.py
 pytest>=8
-# REQUIRED: the saved coercion models (models/coercion_model_*.pkl) are XGBoost; without it they fail to load.
-xgboost==3.4.1        # pinned to the version the models were saved with
+# Optional: only to regenerate the test QR codes (scripts/make_test_qr.py).
+# segno>=1.6
 # production web server (Render)
 gunicorn>=23.0

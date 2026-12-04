@@ -24,6 +24,14 @@ from __future__ import annotations
 
 import config
 
+# Pause-question answers (post-pause only) and their allowed values.
+CATEGORIES = {
+    "ans_know_payee": ["no", "unsure", "yes"],
+    "ans_someone_guiding": ["no", "yes"],
+    "ans_purpose": ["bills_shopping", "family", "govt_fine_verification", "investment", "job_task_fee",
+                    "loan_repayment", "medical", "other", "refund_cashback", "rent_fees"],
+}
+
 CHECKLIST_ITEMS = {
     "under_arrest": "The caller said I am under arrest",
     "claims_authority": "The caller says they are police, CBI, RBI or my bank",
@@ -38,7 +46,7 @@ SRC = {
     "remote": "DATA_CARD: remote-access tools and screen sharing are coercion signs (LexisNexis ThreatMetrix)",
     "velocity": "DATA_CARD: victims are pushed into repeated transfers and savings liquidation (I4C/MHA)",
     "answers": "DATA_CARD: only 5-35% of coerced users admit someone is guiding them; families helping say yes ~45%",
-    "payee": "DATA_CARD: coached victims pay new payees (Mastercard/NuData); hard negatives share this on purpose",
+    "payee": "DATA_CARD: coached victims pay new payees (Mastercard/NuData); genuine large first payments look the same",
 }
 
 

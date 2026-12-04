@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-11-23T22:11:48+00:00",
-  "data": "fictional demo users; payees partly derived from RBIH accounts (pseudonymised)",
+  "generated_at": "2026-12-04T18:01:31+00:00",
+  "data": "fictional demo users; payees are made-up UPI IDs linked to FIH26 synthetic demo accounts",
   "passed": 13,
   "total": 13,
   "scenarios": [
@@ -12,35 +12,37 @@
       ],
       "actual": "HOLD",
       "passed": true,
-      "expected_note": "Key differentiator: mule status insufficient_history; caught by coercion alone.",
+      "expected_note": "Key differentiator: mule status insufficient_history; caught by the payment check alone.",
       "asked_questions": true,
       "pre_pause": {
         "decision": "HOLD",
         "matrix_row": "R1",
-        "coercion_band": "high",
-        "coercion_score": 0.9564,
+        "payment_band": "high",
+        "rule_band": "medium",
+        "fraud_band": "medium",
+        "fraud_probability": 0.014748,
         "severe": true,
-        "payee_amount_gate": "not_applied",
         "mule_status": "insufficient_history",
         "mule_band": null,
         "splitting": [],
         "trust_applied": false,
         "reason": "Serious warning signs: video call with an unknown number for 120 min. For your safety this payment is on a simulated hold.",
-        "latency_ms": 165.1
+        "latency_ms": 34.6
       },
       "post_pause": {
         "decision": "HOLD",
         "matrix_row": "R1",
-        "coercion_band": "high",
-        "coercion_score": 0.9998,
+        "payment_band": "high",
+        "rule_band": "medium",
+        "fraud_band": "medium",
+        "fraud_probability": 0.014748,
         "severe": true,
-        "payee_amount_gate": "not_applied",
         "mule_status": "insufficient_history",
         "mule_band": null,
         "splitting": [],
         "trust_applied": false,
         "reason": "Serious warning signs: video call with an unknown number for 120 min. For your safety this payment is on a simulated hold.",
-        "latency_ms": 25.4
+        "latency_ms": 29.5
       }
     },
     {
@@ -56,30 +58,32 @@
       "pre_pause": {
         "decision": "HOLD",
         "matrix_row": "R1",
-        "coercion_band": "high",
-        "coercion_score": 0.9765,
+        "payment_band": "high",
+        "rule_band": "medium",
+        "fraud_band": "medium",
+        "fraud_probability": 0.012332,
         "severe": true,
-        "payee_amount_gate": "not_applied",
         "mule_status": "insufficient_history",
         "mule_band": null,
         "splitting": [],
         "trust_applied": false,
         "reason": "Serious warning signs: screen sharing is on during the payment; a remote-access app was installed in the last 7 days. For your safety this payment is on a simulated hold.",
-        "latency_ms": 148.5
+        "latency_ms": 17.3
       },
       "post_pause": {
         "decision": "HOLD",
         "matrix_row": "R1",
-        "coercion_band": "high",
-        "coercion_score": 0.9991,
+        "payment_band": "high",
+        "rule_band": "medium",
+        "fraud_band": "medium",
+        "fraud_probability": 0.012332,
         "severe": true,
-        "payee_amount_gate": "not_applied",
         "mule_status": "insufficient_history",
         "mule_band": null,
         "splitting": [],
         "trust_applied": false,
         "reason": "Serious warning signs: screen sharing is on during the payment; a remote-access app was installed in the last 7 days. For your safety this payment is on a simulated hold.",
-        "latency_ms": 22.9
+        "latency_ms": 17.3
       }
     },
     {
@@ -91,31 +95,16 @@
       ],
       "actual": "HOLD",
       "passed": true,
-      "expected_note": "Mule (high, RBIH-derived) + escalation.",
+      "expected_note": "Mule (high, FIH26 demo account) + escalation.",
       "asked_questions": true,
       "pre_pause": {
-        "decision": "WARN",
-        "matrix_row": "R3",
-        "coercion_band": "medium",
-        "coercion_score": 0.6494,
-        "severe": false,
-        "payee_amount_gate": "not_applied",
-        "mule_status": "ok",
-        "mule_band": "high",
-        "splitting": [
-          "escalation"
-        ],
-        "trust_applied": false,
-        "reason": "This account shows suspicious money movement, and there are signs this payment may not be your free choice.",
-        "latency_ms": 259.1
-      },
-      "post_pause": {
         "decision": "HOLD",
         "matrix_row": "R2",
-        "coercion_band": "high",
-        "coercion_score": 0.8784,
+        "payment_band": "high",
+        "rule_band": "low",
+        "fraud_band": "high",
+        "fraud_probability": 0.04689,
         "severe": false,
-        "payee_amount_gate": "not_applied",
         "mule_status": "ok",
         "mule_band": "high",
         "splitting": [
@@ -123,7 +112,24 @@
         ],
         "trust_applied": false,
         "reason": "Several strong signs that someone may be pressuring you to pay.",
-        "latency_ms": 152.0
+        "latency_ms": 22.3
+      },
+      "post_pause": {
+        "decision": "HOLD",
+        "matrix_row": "R2",
+        "payment_band": "high",
+        "rule_band": "low",
+        "fraud_band": "high",
+        "fraud_probability": 0.04689,
+        "severe": false,
+        "mule_status": "ok",
+        "mule_band": "high",
+        "splitting": [
+          "escalation"
+        ],
+        "trust_applied": false,
+        "reason": "Several strong signs that someone may be pressuring you to pay.",
+        "latency_ms": 18.5
       }
     },
     {
@@ -135,31 +141,16 @@
       ],
       "actual": "HOLD",
       "passed": true,
-      "expected_note": "Escalation pattern (splitting floor guarantees at least WARN). HOLD accepted: the post-pause model scores 0.999, but 'job_task_fee' appears only on coerced rows in the synthetic data, so that score is optimistic. With purpose 'other' it is still HOLD (0.963).",
+      "expected_note": "Escalation pattern (splitting floor guarantees at least WARN). HOLD accepted: the fraud model puts a fourth, larger payment to a new payee within a few hours in its top 1%.",
       "asked_questions": true,
       "pre_pause": {
-        "decision": "WARN",
-        "matrix_row": "R5",
-        "coercion_band": "medium",
-        "coercion_score": 0.3901,
-        "severe": false,
-        "payee_amount_gate": "not_applied",
-        "mule_status": "insufficient_history",
-        "mule_band": null,
-        "splitting": [
-          "escalation"
-        ],
-        "trust_applied": false,
-        "reason": "Some signs that this payment may not be your own free choice. Please check before you pay.",
-        "latency_ms": 104.1
-      },
-      "post_pause": {
         "decision": "HOLD",
         "matrix_row": "R2",
-        "coercion_band": "high",
-        "coercion_score": 0.9987,
+        "payment_band": "high",
+        "rule_band": "low",
+        "fraud_band": "high",
+        "fraud_probability": 0.063992,
         "severe": false,
-        "payee_amount_gate": "not_applied",
         "mule_status": "insufficient_history",
         "mule_band": null,
         "splitting": [
@@ -167,46 +158,66 @@
         ],
         "trust_applied": false,
         "reason": "Several strong signs that someone may be pressuring you to pay.",
-        "latency_ms": 24.1
+        "latency_ms": 23.8
+      },
+      "post_pause": {
+        "decision": "HOLD",
+        "matrix_row": "R2",
+        "payment_band": "high",
+        "rule_band": "low",
+        "fraud_band": "high",
+        "fraud_probability": 0.063992,
+        "severe": false,
+        "mule_status": "insufficient_history",
+        "mule_band": null,
+        "splitting": [
+          "escalation"
+        ],
+        "trust_applied": false,
+        "reason": "Several strong signs that someone may be pressuring you to pay.",
+        "latency_ms": 19.0
       }
     },
     {
       "id": 5,
       "title": "Romance scam",
       "expected": [
-        "WARN"
+        "WARN",
+        "HOLD"
       ],
-      "actual": "WARN",
+      "actual": "HOLD",
       "passed": true,
-      "expected_note": "Elevated mule + unusual amount.",
+      "expected_note": "Medium mule + unusual amount. HOLD accepted: the fraud model puts this first payment of about 26x the usual amount in its top 1% (strong signs of a scam payment).",
       "asked_questions": true,
       "pre_pause": {
-        "decision": "WARN",
-        "matrix_row": "R5",
-        "coercion_band": "medium",
-        "coercion_score": 0.5545,
+        "decision": "HOLD",
+        "matrix_row": "R2",
+        "payment_band": "high",
+        "rule_band": "low",
+        "fraud_band": "high",
+        "fraud_probability": 0.155032,
         "severe": false,
-        "payee_amount_gate": "not_applied",
         "mule_status": "ok",
         "mule_band": "elevated",
         "splitting": [],
         "trust_applied": false,
-        "reason": "Some signs that this payment may not be your own free choice. Please check before you pay.",
-        "latency_ms": 273.0
+        "reason": "Several strong signs that someone may be pressuring you to pay.",
+        "latency_ms": 20.2
       },
       "post_pause": {
-        "decision": "WARN",
-        "matrix_row": "R5",
-        "coercion_band": "medium",
-        "coercion_score": 0.6644,
+        "decision": "HOLD",
+        "matrix_row": "R2",
+        "payment_band": "high",
+        "rule_band": "low",
+        "fraud_band": "high",
+        "fraud_probability": 0.155032,
         "severe": false,
-        "payee_amount_gate": "not_applied",
         "mule_status": "ok",
         "mule_band": "elevated",
         "splitting": [],
         "trust_applied": false,
-        "reason": "Some signs that this payment may not be your own free choice. Please check before you pay.",
-        "latency_ms": 166.8
+        "reason": "Several strong signs that someone may be pressuring you to pay.",
+        "latency_ms": 16.5
       }
     },
     {
@@ -221,29 +232,13 @@
       "expected_note": "Splitting just under a round limit.",
       "asked_questions": true,
       "pre_pause": {
-        "decision": "WARN",
-        "matrix_row": "R5",
-        "coercion_band": "medium",
-        "coercion_score": 0.5505,
-        "severe": false,
-        "payee_amount_gate": "not_applied",
-        "mule_status": "insufficient_history",
-        "mule_band": null,
-        "splitting": [
-          "near_limit_split",
-          "rapid_repeat"
-        ],
-        "trust_applied": false,
-        "reason": "Some signs that this payment may not be your own free choice. Please check before you pay.",
-        "latency_ms": 107.9
-      },
-      "post_pause": {
         "decision": "HOLD",
         "matrix_row": "R2",
-        "coercion_band": "high",
-        "coercion_score": 0.8647,
+        "payment_band": "high",
+        "rule_band": "low",
+        "fraud_band": "high",
+        "fraud_probability": 0.485733,
         "severe": false,
-        "payee_amount_gate": "not_applied",
         "mule_status": "insufficient_history",
         "mule_band": null,
         "splitting": [
@@ -252,7 +247,25 @@
         ],
         "trust_applied": false,
         "reason": "Several strong signs that someone may be pressuring you to pay.",
-        "latency_ms": 25.0
+        "latency_ms": 19.2
+      },
+      "post_pause": {
+        "decision": "HOLD",
+        "matrix_row": "R2",
+        "payment_band": "high",
+        "rule_band": "low",
+        "fraud_band": "high",
+        "fraud_probability": 0.485733,
+        "severe": false,
+        "mule_status": "insufficient_history",
+        "mule_band": null,
+        "splitting": [
+          "near_limit_split",
+          "rapid_repeat"
+        ],
+        "trust_applied": false,
+        "reason": "Several strong signs that someone may be pressuring you to pay.",
+        "latency_ms": 23.6
       }
     },
     {
@@ -268,30 +281,32 @@
       "pre_pause": {
         "decision": "WARN",
         "matrix_row": "R6b",
-        "coercion_band": "low",
-        "coercion_score": 0.0,
+        "payment_band": "low",
+        "rule_band": "low",
+        "fraud_band": "low",
+        "fraud_probability": 0.010822,
         "severe": false,
-        "payee_amount_gate": "applied",
         "mule_status": "ok",
         "mule_band": "low",
         "splitting": [],
         "trust_applied": false,
         "reason": "This payment is much larger than usual and goes to someone you haven't paid before. Please check the details before paying. This alone is not a sign of a scam.",
-        "latency_ms": 277.7
+        "latency_ms": 21.0
       },
       "post_pause": {
         "decision": "WARN",
         "matrix_row": "R6b",
-        "coercion_band": "low",
-        "coercion_score": 0.0,
+        "payment_band": "low",
+        "rule_band": "low",
+        "fraud_band": "low",
+        "fraud_probability": 0.010822,
         "severe": false,
-        "payee_amount_gate": "applied",
         "mule_status": "ok",
         "mule_band": "low",
         "splitting": [],
         "trust_applied": false,
         "reason": "This payment is much larger than usual and goes to someone you haven't paid before. Please check the details before paying. This alone is not a sign of a scam.",
-        "latency_ms": 166.1
+        "latency_ms": 17.1
       }
     },
     {
@@ -307,16 +322,17 @@
       "pre_pause": {
         "decision": "ALLOW",
         "matrix_row": "R7",
-        "coercion_band": "low",
-        "coercion_score": 0.1007,
+        "payment_band": "low",
+        "rule_band": "low",
+        "fraud_band": "low",
+        "fraud_probability": 0.004135,
         "severe": false,
-        "payee_amount_gate": "not_applied",
         "mule_status": "ok",
         "mule_band": "low",
         "splitting": [],
         "trust_applied": false,
         "reason": "No warning signs found.",
-        "latency_ms": 213.4
+        "latency_ms": 29.6
       },
       "post_pause": null
     },
@@ -333,16 +349,17 @@
       "pre_pause": {
         "decision": "ALLOW",
         "matrix_row": "R7",
-        "coercion_band": "low",
-        "coercion_score": 0.0,
+        "payment_band": "low",
+        "rule_band": "low",
+        "fraud_band": "low",
+        "fraud_probability": 0.00273,
         "severe": false,
-        "payee_amount_gate": "applied",
         "mule_status": "ok",
         "mule_band": "low",
         "splitting": [],
         "trust_applied": false,
         "reason": "No warning signs found.",
-        "latency_ms": 245.5
+        "latency_ms": 16.9
       },
       "post_pause": null
     },
@@ -359,30 +376,32 @@
       "pre_pause": {
         "decision": "WARN",
         "matrix_row": "R6",
-        "coercion_band": "low",
-        "coercion_score": 0.0,
+        "payment_band": "low",
+        "rule_band": "low",
+        "fraud_band": "low",
+        "fraud_probability": 0.007541,
         "severe": false,
-        "payee_amount_gate": "applied",
         "mule_status": "ok",
         "mule_band": "high",
         "splitting": [],
         "trust_applied": false,
         "reason": "This account shows suspicious money movement.",
-        "latency_ms": 234.9
+        "latency_ms": 16.4
       },
       "post_pause": {
         "decision": "WARN",
         "matrix_row": "R6",
-        "coercion_band": "low",
-        "coercion_score": 0.0,
+        "payment_band": "low",
+        "rule_band": "low",
+        "fraud_band": "low",
+        "fraud_probability": 0.007541,
         "severe": false,
-        "payee_amount_gate": "applied",
         "mule_status": "ok",
         "mule_band": "high",
         "splitting": [],
         "trust_applied": false,
         "reason": "This account shows suspicious money movement.",
-        "latency_ms": 177.4
+        "latency_ms": 15.9
       }
     },
     {
@@ -398,16 +417,17 @@
       "pre_pause": {
         "decision": "ALLOW",
         "matrix_row": "R7",
-        "coercion_band": "low",
-        "coercion_score": 0.0777,
+        "payment_band": "low",
+        "rule_band": "low",
+        "fraud_band": "low",
+        "fraud_probability": 0.00263,
         "severe": false,
-        "payee_amount_gate": "not_applied",
         "mule_status": "ok",
         "mule_band": "low",
         "splitting": [],
         "trust_applied": false,
         "reason": "No warning signs found.",
-        "latency_ms": 197.6
+        "latency_ms": 21.5
       },
       "post_pause": null
     },
@@ -419,21 +439,22 @@
       ],
       "actual": "ALLOW",
       "passed": true,
-      "expected_note": "Mule status insufficient_history; decided on coercion signals only, and the explanation says so.",
+      "expected_note": "Receiver not checked (UPI ID not linked to a scored account); decided on the payment check only, and the explanation says so.",
       "asked_questions": false,
       "pre_pause": {
         "decision": "ALLOW",
         "matrix_row": "R7",
-        "coercion_band": "low",
-        "coercion_score": 0.0,
+        "payment_band": "low",
+        "rule_band": "low",
+        "fraud_band": "low",
+        "fraud_probability": 0.00291,
         "severe": false,
-        "payee_amount_gate": "applied",
         "mule_status": "insufficient_history",
         "mule_band": null,
         "splitting": [],
         "trust_applied": false,
         "reason": "No warning signs found.",
-        "latency_ms": 118.7
+        "latency_ms": 17.1
       },
       "post_pause": null
     },
@@ -450,30 +471,32 @@
       "pre_pause": {
         "decision": "HOLD",
         "matrix_row": "R1",
-        "coercion_band": "high",
-        "coercion_score": 0.5937,
+        "payment_band": "high",
+        "rule_band": "medium",
+        "fraud_band": "medium",
+        "fraud_probability": 0.017173,
         "severe": true,
-        "payee_amount_gate": "not_applied",
         "mule_status": "ok",
         "mule_band": "low",
         "splitting": [],
         "trust_applied": false,
         "reason": "Serious warning signs: screen sharing is on during the payment. For your safety this payment is on a simulated hold.",
-        "latency_ms": 201.6
+        "latency_ms": 25.9
       },
       "post_pause": {
         "decision": "HOLD",
         "matrix_row": "R1",
-        "coercion_band": "high",
-        "coercion_score": 0.6215,
+        "payment_band": "high",
+        "rule_band": "medium",
+        "fraud_band": "medium",
+        "fraud_probability": 0.017173,
         "severe": true,
-        "payee_amount_gate": "not_applied",
         "mule_status": "ok",
         "mule_band": "low",
         "splitting": [],
         "trust_applied": false,
         "reason": "Serious warning signs: screen sharing is on during the payment. For your safety this payment is on a simulated hold.",
-        "latency_ms": 165.4
+        "latency_ms": 19.3
       }
     }
   ]

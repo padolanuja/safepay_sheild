@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta
 
-from safepay.assess import run_flow
+from safepay.assess import run_flow, simulated_signal_keys
 
 SIM_SOURCES = ("scenario_setup", "simulator")
 
@@ -33,6 +33,7 @@ def prepare_scenario(conn, scenario_id: int, now: datetime | None = None) -> dic
     conn.commit()
     return {"id": s["id"], "title": s["title"], "description": s["description"], "user_id": s["user_id"],
             "payee_vpa": s["payee_vpa"], "amount": s["amount"], "situation": json.loads(s["situation_json"]),
+            "simulated_signals": simulated_signal_keys(json.loads(s["situation_json"])),
             "answers": json.loads(s["answers_json"]), "prior_payments": priors,
             "expected_decisions": json.loads(s["expected_decisions"]), "expected_note": s["expected_note"]}
 
@@ -50,11 +51,12 @@ def simulate_new_payee_payments(conn, user_id: int, count: int, amount_each: flo
     return count
 
 
-def run_scenario(conn, mule_predictor, coercion_model, scenario_id: int, now: datetime | None = None) -> dict:
+def run_scenario(conn, mule_predictor, fraud_model, scenario_id: int, now: datetime | None = None) -> dict:
     now = now or datetime.now().replace(microsecond=0)
     s = prepare_scenario(conn, scenario_id, now)
-    flow = run_flow(conn, mule_predictor, coercion_model, user_id=s["user_id"], payee_vpa=s["payee_vpa"],
-                    amount=s["amount"], situation=s["situation"], answers=s["answers"], now=now)
+    flow = run_flow(conn, mule_predictor, fraud_model, user_id=s["user_id"], payee_vpa=s["payee_vpa"],
+                    amount=s["amount"], situation=s["situation"], answers=s["answers"], now=now,
+                    demo_signals=s["simulated_signals"])
     return {"scenario_id": scenario_id, "title": s["title"], "expected": s["expected_decisions"],
             "actual": flow["final_decision"], "passed": flow["final_decision"] in s["expected_decisions"],
             "expected_note": s["expected_note"], "flow": flow}

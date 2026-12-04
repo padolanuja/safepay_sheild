@@ -1,0 +1,15 @@
+{
+  "source": "Our own tests on FIH26 synthetic data (D5 Lite sample)",
+  "metric": "average_precision",
+  "note": "Average precision versus random guessing. Random equals the share of positive cases in that test.",
+  "models": {
+    "mule": [
+      {"id": "cv", "label_key": "perf.mule_cv", "average_precision": 0.117, "random": 0.0066},
+      {"id": "later_newly_flagged", "label_key": "perf.mule_later", "average_precision": 0.179, "random": 0.0028},
+      {"id": "before_flagging_only", "label_key": "perf.mule_before", "average_precision": 0.015, "random": 0.0013}
+    ],
+    "fraud": [
+      {"id": "later_sampled", "label_key": "perf.fraud_later", "average_precision": 0.016, "random": 0.00023}
+    ]
+  }
+}

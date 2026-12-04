@@ -9,16 +9,14 @@ bp = Blueprint("health", __name__)
 def health():
     cfg = current_app.config
     mule_ok = cfg.get("MULE_MODEL") is not None
-    cm = cfg.get("COERCION_MODEL")
-    coercion_ok = cm is not None and cm.available
+    fm = cfg.get("FRAUD_MODEL")
+    fraud_ok = fm is not None and fm.available
     return jsonify(
-        status="ok" if mule_ok and coercion_ok else "degraded",
+        status="ok" if mule_ok and fraud_ok else "degraded",
         database=Path(cfg["DB_PATH"]).exists(),
         models={
             "mule": {"loaded": mule_ok, "error": cfg.get("MULE_MODEL_ERROR")},
-            "coercion": {"loaded": coercion_ok,
-                         "error": None if coercion_ok else (cm.error if cm else "not configured"),
-                         "stages": sorted(cm.models) if coercion_ok else []},
+            "fraud": {"loaded": fraud_ok, "error": None if fraud_ok else (fm.error if fm else "not configured")},
         },
         simulation=True,
     )

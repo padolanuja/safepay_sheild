@@ -1,126 +1,132 @@
-# SafePay Shield (prototype, in progress)
+# SafePay Shield
 
-Detects **coerced UPI payments**: payments made by the real account holder under scammer
-pressure. It combines a receiver-side mule model with payer-side coercion signals.
-**Simulation only.** It never connects to real UPI, NPCI or bank systems, and holds are always simulated.
+Detects **coerced UPI payments**: payments the real account holder makes because a scammer is
+pressuring or coaching them. It combines a receiver-side **mule model** with a payer-side **fraud
+model** and hand-written warning rules. Built for the FinTech Innovation Hackathon 2026 (FIH26).
 
-> Full README (architecture, demo walkthrough, fusion logic, limitations) arrives in Phase 8.
-> See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
+> ⚠️ **Simulation only.** It never connects to real UPI, NPCI or bank systems. No money moves, holds
+> are always simulated, every payer is fictional and every UPI ID is made up. Model results on
+> synthetic data (FIH26, D5 Lite) show **feasibility, not real-world accuracy**.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, [DATA_CARD.md](DATA_CARD.md) for
+the data, and [docs/DEMO_AND_JUDGE_QA.md](docs/DEMO_AND_JUDGE_QA.md) for the demo script.
 
 ## Setup (Windows PowerShell)
+
+The model and data files are **not in git** (large; supplied separately). Put them here first:
+
+| File | Location |
+|---|---|
+| `mule_model.joblib`, `fraud_model.joblib` | `models/` |
+| `mule_v4.csv`, `fraud_v3.csv`, `demo_payees.csv`, `demo_payments.csv` | `data/fih26/` |
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\pip install -r requirements.txt
-.\.venv\Scripts\python scripts\evaluate_mule_rbih.py      # needs RBIH data, see below
-.\.venv\Scripts\python scripts\build_demo_payees.py       # needs the output of the line above
-.\.venv\Scripts\python -m safepay.seed
+.\.venv\Scripts\python -m safepay.seed                 # fictional demo DB (re-run before a demo)
+.\.venv\Scripts\python scripts\run_scenarios.py        # 13 demo scenarios vs expected decisions
 .\.venv\Scripts\python -m pytest -q
-.\.venv\Scripts\python run_dev.py                         # then open http://localhost:5000
+$env:PORT = "5080"; .\.venv\Scripts\python run_dev.py  # http://localhost:5080
 ```
 
-`requirements.txt` now includes **xgboost**. The saved coercion models are XGBoost, and without
-it the app starts with the coercion model unavailable. `data/lab/shap_share_cache.csv` is
-kept in the project so the Blind Test Lab is fast on a fresh clone. Rebuild it with
-`.\.venv\Scripts\python scripts\build_lab_cache.py` (about 10 minutes) if the models change.
+Optional, run once (outputs are committed): `scripts\build_payee_directory.py` (needs
+`mule_v4.csv`), `scripts\make_test_qr.py` (needs `segno`), `scripts\make_app_icons.py`.
 
-> **Presenting to judges?** Read [docs/DEMO_AND_JUDGE_QA.md](docs/DEMO_AND_JUDGE_QA.md): a
-> 5-minute demo script and honest answers to "isn't this just preset values?".
+`scikit-learn` is pinned to **1.6.1**, the version both FIH26 models were saved with. The loader
+refuses a model that raises a version warning, or whose feature list doesn't match `config.py`.
 
-The two RBIH scripts only need to run once. Their outputs are kept in the project
-(`reports/rbih_mule_eval*.{json,csv}`, `data/demo/`), so seeding and running the app
-don't need the RBIH data.
+**Time of day matters.** The fraud model learned that late-night payments are riskier. Between
+**09:00 and 21:59** the demo examples behave as described; from 22:00 to 08:59 medium-risk payments
+are paused straight away.
 
-## Data
+## Models and cut-offs
 
-| Data | Location | Notes |
-|---|---|---|
-| Mule model | `models/safepay_mule_model.pkl` | Provided, read-only. Needs `scikit-learn==1.6.1`. |
-| Synthetic coercion dataset | `data/coercion/` | Unzipped from `safepay_coercion_dataset.zip`. |
-| **RBIH-NFPC Phase 2** | **Not copied into the project.** Read in place from `RBIH_DATA_DIR` in `config.py`, which defaults to `C:\Users\Anuja\Downloads\dataset fintech`. Override it with the `SAFEPAY_RBIH_DIR` environment variable. | About 16 GB. Only a labelled sample is read (see below). |
-| Demo payee histories | `data/demo/` | 8 real RBIH accounts, pseudonymised. Provenance is in `rbih_payee_provenance.json`. |
+| Check | Model | Score | Medium (WARN) | High (HOLD) |
+|---|---|---|---|---|
+| Receiver: mule risk | `mule_model.joblib` (19 features) | Looked up from `mule_v4.csv` for the payee's linked FIH26 account | 0.015523 (95th percentile) | 0.029169 (99th percentile) |
+| Payment: scam-payment risk | `fraud_model.joblib` (9 features) | Scored live from the payer's earlier debits | 0.012199 (rank 603,994 of `fraud_v3.csv`, top 5%) | 0.032726 (rank 120,799, top 1%) |
 
-### Mule model on RBIH (labelled sample)
+- **Fraud features**, from the paying account's earlier **successful** debits (system entries
+  excluded): `amount`, `hr`, `vs_usual`, `vs_max`, `new_payee`, `gap` (seconds since the previous
+  debit), `n_1h`, `n_24h`, `amt_1h`. With no history they are missing (NaN), which the model accepts.
+- **Warning rules** ([safepay/coercion/rules.py](safepay/coercion/rules.py)) are kept: calls, screen
+  sharing, remote-access apps, hesitation, the pause questions and answer-vs-signal contradictions.
+  The payment band is the higher of the rule band and the fraud band; a severe sign forces high.
+- **Receiver reasons** come from the demo CSV (`quick_out`, `night_share`, `age_days`, `senders`,
+  `receivers`) and are shown only when present and high. They are approximate. Three medium payees
+  were picked from `mule_v4.csv` by score alone; their reasons read "not available". A UPI ID not
+  linked to a scored account is **not checked**, and the explanation says so.
+- **Risk level (0–100).** The gauges show a display scale, **not a percentage chance**: below the
+  medium cut-off maps to 0–10, medium to high maps to 10–40, high and above maps to 40–100. The raw
+  model scores and their cut-offs are in the **Inputs** tab.
 
-`scripts/evaluate_mule_rbih.py` reads **20 randomly chosen transaction parts** (seed 42),
-plus the one part that holds rows for accounts across the whole range, so that every
-sampled account has its full history. That is **11.9 M transactions** for **4,751 labelled
-accounts** (151 mules). Results are in `reports/rbih_mule_eval.json`.
+## Model performance (`/evaluation`)
 
-> ⚠️ **These metrics may be optimistic (possible overlap with training data).** The mule
-> model was trained on this dataset, and its train/test split is unknown. The 9 features
-> are also reconstructed from the RBIH schema (`safepay/mule/features.py`), because the
-> original feature code wasn't provided.
+Our own tests on FIH26 synthetic data (D5 Lite). Average precision, next to random guessing:
 
-### Minimum history for the mule model
+| Model | Test | Average precision | Random |
+|---|---|---|---|
+| Mule | Cross-validation | 0.117 | 0.0066 |
+| Mule | Later period, newly flagged accounts | 0.179 | 0.0028 |
+| Mule | Before flagging only | 0.015 | 0.0013 |
+| Fraud | Later period, estimated from a sample | 0.016 | 0.00023 |
 
-Payees with fewer than `MULE_MIN_HISTORY_TXNS = 5` transactions get the status
-`insufficient_history`. The mule model is not called for them, and the decision rests on
-coercion signals alone. Evidence: `scripts/probe_mule_history.py` →
-`reports/mule_history_probe.json`.
+## Screens
 
-## Coercion model: known caveats
+- **Pay (Payment console)**: the simulated UPI phone, the **Signal console** (live capture,
+  emulated device events, manual override, guided scenarios) and the **Risk analysis** panel
+  (Explanation, What-if, Inputs & sources). **Scan QR** sits beside the UPI ID field.
+- **Dashboard**, **Evaluation** and **Settings** as before.
+- **Blind Test Lab** is **paused**: its nav item is hidden and `/api/lab/random` returns 503 until it
+  is rebuilt on labelled held-out FIH26 rows. The page and code stay in place.
+- **Live monitor** (`/monitor`, by URL only): every payment the server checks.
 
-- **Synthetic data, feasibility only.** Metrics on `safepay_coercion_synthetic.csv` show the design
-  is feasible, not real-world accuracy.
-- **`job_task_fee` is a synthetic-data artefact.** The purposes `job_task_fee`, `govt_fine_verification`
-  and `refund_cashback` appear **only** on coerced rows. Demo Scenario 4 (job/task scam) scores
-  **0.999** post-pause with purpose `job_task_fee`, and that score is optimistic. With purpose
-  `other` it still scores 0.963 (HOLD), because `other` is also over-represented among coerced rows
-  (36.2% vs a 12.8% base rate). Without the model, its escalation pattern alone still gives WARN.
-- **Rules revised after one look at the test set.** Two rule changes were made after the test set
-  had been seen once, and were justified on validation data only:
-  1. "Someone is guiding me" is severe only during a call with an unknown number.
-  2. The "I know this payee" contradiction is soft.
+## Scan QR
 
-  Model cut-offs were not changed. Because the test set had been seen, **the Phase 6 evaluation
-  numbers may be slightly optimistic.** Details are in `models/coercion_model_card.json`
-  → `rule_revisions`.
+Reads a standard UPI QR (`upi://pay?pa=…&pn=…&am=…`) with the camera or an uploaded image and fills
+in the UPI ID and amount. Decoding uses the browser's `BarcodeDetector`, which **Android Chrome**
+has; it needs HTTPS (or localhost). Browsers without it say so and offer manual entry.
 
-## Known limitation: too many WARNs on genuine "risky-looking" payments
+| File | Payee | Amount | Expected (09:00–21:59) |
+|---|---|---|---|
+| [static/qr/qr_low_risk.png](static/qr/qr_low_risk.png) | freshmart.grocery@demomerchant | Rs 640 | Allowed |
+| [static/qr/qr_high_risk.png](static/qr/qr_high_risk.png) | parcel.customs.fee@demoupi | Rs 35,000 | Questions first, then paused |
 
-From `scripts/evaluate_system.py` (`reports/evaluation.json` → `known_limitations`):
+## Install on an Android phone (PWA) over HTTPS
 
-- SafePay Shield interrupts (WARN or HOLD) **65% of hard negatives**: genuine payments built to
-  look risky. That is more than the simple "new payee + 5× amount" rule (48%).
-- Most of these are **WARN** (a pause with questions). Only **10% are held**.
-- The worst types are a large genuine payment to a new payee (99% WARN or HOLD, 19% HOLD) and an
-  FD broken for a genuine need (91%, 9% HOLD).
+The app is installable as **SafePay Shield**: `static/pwa/manifest.webmanifest` (scope `/`,
+standalone, 192/512 and maskable icons) and a service worker at `/sw.js` (network-first; `/api/` is
+never cached, so every decision is the server's). The phone needs HTTPS to install the app and use
+the camera. A Cloudflare quick tunnel provides it:
 
-**Why:** the first-pass WARN cut-off was chosen on validation data for 90% recall, which makes it a
-screening level. On top of that, the unusual-payment check (R6b) asks the user to verify every first
-payment of 5× their usual amount or more.
+```powershell
+cloudflared tunnel --url http://localhost:5080
+```
 
-**Planned fix (not done in this version):** re-tune the first-pass WARN cut-off and the R6b
-threshold on the **validation** split, never the test set, against a stated hard-negative WARN
-budget. Disclose it as a further change made after the test set was seen. Thresholds were
-deliberately left unchanged here.
+Open the printed `https://….trycloudflare.com` address in Android Chrome, then ⋮ → **Add to Home
+screen** (or **Install app**). The address changes each time, and **anyone with it can open the
+app while the tunnel runs**: stop it with Ctrl + C afterwards.
 
-## Frontend and languages
+## Laptop live output
 
-Run `.\.venv\Scripts\python run_dev.py`, then open <http://localhost:5000>. There are five screens:
-- **Pay (Payment console)**: the simulated UPI app, the **Signal console** and the **Risk analysis** panel.
-  - *Live capture* (the default) measures behaviour from the real interaction: time on screen,
-    pauses while typing, amount typed in bursts, UPI ID pasted, leaving the tab, and the device clock.
-  - *Device events* a browser can't read (call, screen share, app installs) are emulated and
-    labelled as such. An incoming-call overlay with a real-time call clock drives the call signals.
-  - *Manual override* and the 13 *guided scenarios* set values by hand. A scenario's expected
-    outcome stays hidden until the engine decides.
-  - Risk analysis tabs: **Explanation**, **What-if** (re-runs the pipeline with one signal removed)
-    and **Inputs & sources** (every value, its source, and the Android API that would supply it).
-- **Blind Test Lab**: random cases from the 30% held-out test split, scored live. Either one blind
-  case (your call, then the engine's decision, then the sealed truth) or a 100–1,000 case stress
-  test with a live confusion matrix.
-- **Dashboard**: history, decisions over time, the most common warning signs and the feedback queue.
-- **Evaluation**: reads `reports/`.
-- **Settings**: trusted contacts with consent, trusted payees, planned payments and language.
+Every payment checked by the server (phone or laptop) is printed in the server's terminal (payer,
+payee with masked UPI ID, amount, receiver risk, payment risk, action, answers, outcome) and listed
+on <http://localhost:5080/monitor>, which refreshes every 2 seconds. It keeps the newest 200 in
+memory only. Each entry says whether it came from a **phone** or a **laptop** browser.
 
-Every warning, question, reason and button label is in `safepay/i18n/{en,hi,mr}.json`. The user
-can switch language at any time. **The Hindi and Marathi text was machine-written and should be
-reviewed by a native speaker before any real use.**
+## Languages and privacy
 
-## Privacy
+Every label is in `safepay/i18n/{en,hi,mr}.json`. **The Hindi and Marathi text was machine-written
+and should be reviewed by a native speaker.** Only fictional demo users; no UPI PINs, OTPs,
+passwords, call audio, screen content or contact lists are stored; UPI IDs are masked in logs and
+on `/monitor`. A real SDK would need consent under the DPDP Act, 2023.
 
-Only fictional demo users. No UPI PINs, OTPs, passwords, call audio, screen content or
-contact lists are stored. VPAs are masked in logs. A real SDK would need consent under the
-DPDP Act, 2023.
+## Limitations
+
+1. Synthetic data: results show feasibility, not real-world accuracy.
+2. Mule scores are looked up from `mule_v4.csv`, not recomputed; receiver reasons are approximate.
+3. A browser can't read calls, screen sharing or installed apps: those signals are emulated and
+   labelled as such.
+4. The fraud model treats late-night payments as riskier, so results depend on the time of day.
+5. QR decoding needs `BarcodeDetector` (Android Chrome over HTTPS).
+6. The Render deployment needs the model files, which are not in git.

@@ -1,15 +1,17 @@
-# SafePay Shield: Architecture (Phase 2)
+# SafePay Shield: Architecture
 
 > Simulation only. No real UPI, NPCI or bank connection. Holds are always "simulated".
-> Model results on synthetic data show feasibility, not real-world accuracy.
+> Model results on synthetic data (FIH26, D5 Lite) show feasibility, not real-world accuracy.
 
 ## 1. System overview
 
 ```mermaid
 flowchart LR
-    subgraph UI["Simulated UPI app (Flask templates, plain JS)"]
-        PAY[Pay screen] --> SIM[Situation Simulator<br/>simulated device signals]
+    subgraph UI["Payment console (Flask templates, plain JS)<br/>installable PWA: SafePay Shield"]
+        PAY[Phone mockup: Pay to UPI ID / Scan QR]
+        PAY --> SIM[Signal console<br/>live capture + emulated device events]
         PAY --> PAUSE[Pause questions<br/>+ victim checklist]
+        PAY --> RA[Risk analysis<br/>Explanation / What-if / Inputs]
     end
 
     PAY -- "POST /api/assess" --> ASSESS
@@ -19,17 +21,18 @@ flowchart LR
     end
 
     CTX --> MULE
-    CTX --> COER
+    CTX --> PCHK
     CTX --> BEH
 
-    subgraph MULE["Module A: Mule risk (receiver side)"]
-        MH{history >= MIN?} -- no --> INS[status: insufficient_history<br/>model NOT called]
-        MH -- yes --> MF[features.py<br/>9 features] --> MP[predictor.py<br/>RF + SHAP]
+    subgraph MULE["Receiver check: mule risk"]
+        ML{UPI ID linked to a<br/>scored FIH26 account?} -- no --> INS[status: insufficient_history<br/>not checked]
+        ML -- yes --> MS[predictor.py<br/>score from mule_v4.csv<br/>rank bands + approximate reasons]
     end
 
-    subgraph COER["Module B: Coercion risk (payer side)"]
-        R[rules.py<br/>weighted indicators] --> CS[combined coercion score]
-        ML[model.py<br/>pre-pause / post-pause RF + SHAP] --> CS
+    subgraph PCHK["Payment check: scam-payment risk"]
+        FF[fraud/features.py<br/>9 features from earlier debits] --> FM[fraud/model.py<br/>HGB + SHAP, rank bands]
+        R[coercion/rules.py<br/>weighted warning signs] --> CS[coercion/scoring.py<br/>higher of the two bands]
+        FM --> CS
         AC[answer_check.py<br/>contradictions] --> CS
     end
 
@@ -39,262 +42,169 @@ flowchart LR
     end
 
     MULE --> FUS
-    COER --> FUS
+    PCHK --> FUS
     BEH --> FUS
     TRUST[(trusted beneficiaries<br/>planned payments)] --> FUS
 
     FUS[fusion/engine.py<br/>documented decision matrix] --> DEC{ALLOW / WARN + VERIFY /<br/>COOLING-OFF + SIMULATED HOLD}
     DEC --> DB[(SQLite: risk_assessments)]
     DEC -- "HOLD + consent" --> ALERT[Simulated trusted-contact alert<br/>alerts_log only]
+    DEC --> MON[monitor.py<br/>terminal + /monitor]
     DEC --> UI
 ```
 
 ### Request flow for one payment
 
-1. **First pass (before any questions).** The user taps Pay. `/api/assess` runs with
-   database-derived context and simulated device signals. Pause answers are not available
-   yet, so the **pre-pause coercion model** is used.
+1. **First pass (before any questions).** The user taps Pay (or scans a QR, which fills in the UPI
+   ID and amount). `/api/assess` runs with database-derived context, the fraud features from the
+   payer's earlier debits, and any simulated device signals.
 2. **Decision.**
    - ALLOW → green success screen.
    - WARN + VERIFY → pause questions and checklist shown.
    - HOLD → red cooling-off screen (questions still shown as optional context).
-3. **Second pass (after the answers).** `/api/assess` runs again with `stage="post_pause"`.
-   The **post-pause coercion model** is used, `answer_check.py` looks for contradictions,
-   and the fusion engine re-decides. A second pass can raise the decision but never
-   lowers a HOLD that came from a severe indicator.
+3. **Second pass (after the answers).** `/api/assess` runs again with `stage="post_pause"`. The
+   warning rules add the answers, `answer_check.py` looks for contradictions, and the fusion engine
+   re-decides. The final decision is the higher of the two passes.
 4. `/api/payments/confirm` records the simulated outcome (proceeded or cancelled).
+5. Each step is also recorded by `safepay/monitor.py`: printed in the server terminal and listed on
+   `/monitor`.
 
 ## 2. Key design decisions
 
-### 2.1 Mule model: minimum-history rule (decided after Phase 1)
+### 2.1 Receiver check: scores looked up, bands by rank
 
 | Setting (`config.py`) | Value | Meaning |
 |---|---|---|
-| `MULE_MIN_HISTORY_TXNS` | `5` | A payee needs at least this many recorded transactions before the mule model is called. |
-| `MULE_THRESHOLD` | `0.10` | From the pkl. `flag = probability >= 0.10`. |
-| `MULE_HIGH_BAND` | `0.40` | A documented demo choice. `elevated` is 0.10–0.40 and `high` is ≥ 0.40. |
+| `MULE_MEDIUM` | `0.015523` | 95th percentile of `mule_v4.csv` (top 5%) |
+| `MULE_HIGH` | `0.029169` | 99th percentile of `mule_v4.csv` (top 1%) |
+| `MULE_REASON_RULES` | see `config.py` | Reason shown only if the value is present and high |
 
-**Why 5.** I probed the provided model with 200 simulated plausible clean payee
-histories at each size (scratchpad probe, to be added as
-`scripts/probe_mule_history.py` in Phase 4 with its output saved to `reports/`):
+- Each made-up UPI ID in `data/fih26/payee_directory.csv` is linked to one FIH26 account. Its score
+  is that account's score in `mule_v4.csv`; the mule model is loaded and its feature list checked,
+  but the 19 features aren't recomputed in the app.
+- The demo CSV's scores are older exports, so its `quick_out`, `night_share`, `age_days`, `senders`
+  and `receivers` are used only as approximate reasons. The three medium payees were picked from
+  `mule_v4.csv` by score alone; their reason reads "not available".
+- A UPI ID with no linked account gives `status: "insufficient_history"` (not checked). A model that
+  failed to load gives `unavailable`. With either, the decision rests on the payment check and the
+  explanation says so.
 
-| Transactions | Clean histories flagged (≥ 0.10) |
-|---|---|
-| 0 (all zeros) | score 0.747 |
-| 1 | 100% |
-| 2 | 60% |
-| 3 | 27% |
-| 5 | 3% |
-| 8–15 | 1–4% |
+### 2.2 Payment check: fraud model + warning rules
 
-Below 5 transactions, the score reflects how little data there is, not how the
-money moves. The model's own split points also show it was trained on much larger
-accounts (its typical `total_transactions` split is around 1,164). Five is the
-smallest count at which clean histories stop being flagged as a matter of course.
-
-**Behaviour.**
-- History below the minimum gives `status: "insufficient_history"`, the model is
-  **not called** and the result has no probability or band.
-- `status: "unavailable"` is kept for a model that failed to load or failed the
-  feature-order check.
-- With either status, the fusion engine decides **on coercion signals alone** and
-  says so in the explanation, for example: *"This account is too new for us to check
-  how money moves through it. This decision is based on the payment situation only."*
-- For the "mule-only" evaluation baseline, `insufficient_history` counts as **not
-  flagged**. This is exactly the gap SafePay Shield is designed to close.
-
-### 2.2 Two-stage coercion model (new finding)
-
-The dataset's `ans_know_payee`, `ans_someone_guiding` and `ans_purpose` columns are
-pause-screen answers. **They don't exist on the first pass.** Filling them with defaults
-would break the rule against sending invented values to a model. So two models are
-trained with the same recipe (RF, plus XGBoost if it installs; stratified 70/30 split,
-`seed=42`):
-
-| Model | Used when | Features |
-|---|---|---|
-| `coercion_model_prepause` | First pass | Payer-side only, without `ans_*` |
-| `coercion_model_postpause` | After the pause answers | Payer-side plus one-hot `ans_*` |
-
-Both use **payer-side features only**. They leave out `payee_vpa_age_days` and
-`payee_prior_complaints`, because the mule model covers the payee side.
-`payee_is_new`, `payee_in_contacts` and `payee_type` stay in, because they describe the
-*payer's relationship* to the payee, which the payer's app knows. An optional variant
-that includes the payee columns is trained for comparison only and is never used in
-the live app.
-
-Pre-pause features (26 after one-hot):
-`hour_of_day, user_age, account_tenure_months, avg_txn_amount_90d, balance_before_txn,
-amount_inr, amount_to_avg_ratio, amount_pct_of_balance, payee_is_new, payee_in_contacts,
-payee_type (P2P/P2M), on_voice_call, on_video_call, call_duration_min, caller_in_contacts,
-caller_is_international, screen_share_active, remote_access_app_installed_7d,
-session_duration_sec, hesitation_events, segmented_typing, app_switches, vpa_pasted,
-new_payee_txns_24h, amount_sent_new_payees_24h, fd_or_loan_liquidated_7d`
-
-The model is never trained on: `txn_id, scam_type, sample_group, hard_negative_reason,
-label_noisy`.
-
-**Known data artefact (reported in the model card).** The purposes `govt_fine_verification`,
-`refund_cashback` and `job_task_fee` appear **only** on coerced rows. The post-pause model
-will lean on them, and its metrics will look better than a real-world model would. The
-model card reports pre-pause and post-pause metrics side by side so this stays visible.
+- **Fraud model** (`safepay/fraud/`). Label: payment made by a victim of fraud (scam or account
+  takeover). Features from the paying account's earlier **successful** debits, excluding system
+  entries: `amount, hr, vs_usual, vs_max, new_payee, gap (seconds), n_1h, n_24h, amt_1h`. Missing
+  history is NaN, which HistGradientBoosting accepts.
+- **Fraud bands by rank** over all 12,079,884 scored debits (`fraud_v3.csv` holds the top 1,000,000):
+  medium = the score at rank 603,994 (top 5%, `0.012199`), high = the score at rank 120,799 (top 1%,
+  `0.032726`).
+- **Warning rules** (`safepay/coercion/rules.py`), unchanged: weighted indicators with evidence and a
+  research source note. Severe signs: screen sharing, a remote-access app this week, the
+  digital-arrest pattern, checklist items, admitting guidance during a call with an unknown number.
+  Context signs (new payee, large amount, pasted UPI ID) count only with a pressure sign.
+- **Combined band** = the higher of the rule band (`rule_score / RULE_SCORE_CAP[stage]` against
+  `RULE_CUTOFFS[stage]`) and the fraud band. A severe sign forces high. An answer-vs-signal
+  contradiction adds weight to the rules.
+- The result keeps the key `coercion` in the API and database for compatibility; on screen it is
+  "Does this payment look like a scam payment?" with Low / Some / Strong signs.
+- **Risk level** (`safepay/risk_level.py`): a 0–100 display scale for the gauges, **not a
+  percentage chance**. Below the medium cut-off maps to 0–10, medium to high to 10–40, high and above
+  to 40–100. The payment level is the higher of the rule level and the fraud level (100 with a
+  severe sign); the receiver level uses the mule cut-offs. Raw scores stay in the Inputs tab.
+- **SHAP** `TreeExplainer` (log-odds) orders the fraud model's reasons; it never changes the score.
 
 ### 2.3 Where every input comes from
 
-Every value sent to a model or rule is tagged with its source. The "Why?" panel shows
-these tags.
+Every value sent to a model or rule is tagged with its source, and the tags are returned by
+`/api/assess`. The app shows the person plain reasons only; a reason caused by a simulated device
+signal is labelled "Simulated signal".
 
 | Source tag | Inputs | Origin |
 |---|---|---|
-| `db_derived` | Payer profile, `amount_to_avg_ratio`, `payee_is_new`, `payee_in_contacts`, 24h velocity, the 9 mule features | SQLite (fictional seed data) |
-| `simulated_device_signal` | Call state, call duration, caller info, screen share, remote app, hesitation, typing, app switches, pasted VPA | Situation Simulator |
+| `db_derived` | Payer profile, the fraud history features, `payee_is_new`, `payee_in_contacts`, 24h velocity, the payee's mule score | SQLite (fictional seed data, FIH26-linked payees) |
+| `simulated_device_signal` | Call state, call duration, caller info, screen share, remote app, hesitation, typing, app switches, pasted VPA | Live capture measures what a browser can (time spent, typing pauses, leaving the tab, pasted UPI ID, time of day); call, screen share, remote app and savings signals are emulated in the Signal console |
 | `user_answer` | `ans_*`, victim checklist | Pause screen |
-| `user_entered` | Payee VPA, amount | Pay screen |
+| `user_entered` | Payee VPA, amount | Pay screen or scanned QR |
 
-If a required input is missing, the affected component returns `unavailable` with the
-missing field names. Nothing is filled in silently.
+### 2.4 Fusion decision matrix (`fusion/engine.py`)
 
-### 2.4 Coercion score
-
-- `rule_score_normalised` = sum of fired rule weights divided by `RULE_SCORE_CAP`.
-  Rules on an unknown payee or a high amount only add weight **when a pressure signal
-  also fires**.
-- `coercion_score = max(rule_score_normalised, ml_probability)`. The ML part uses
-  whichever model matches the current stage.
-- Any `severe` indicator forces the band to at least `high`.
-- An answer-vs-signal contradiction adds `CONTRADICTION_WEIGHT` to the rule score.
-- Band cut-offs (`COERCION_MEDIUM`, `COERCION_HIGH`) are chosen on a **validation split
-  taken from the 70% training portion**, never on the 30% test set. The choice and its
-  reasoning are written into `coercion_model_card.json`.
-
-### 2.4b Phase 5 additions (decided during implementation)
-
-- **Rules' pressure gate.** Context indicators (new payee, large amount, pasted UPI ID,
-  app switching, share of balance) only count when a pressure indicator fired.
-- **ML pressure gate.** With no pressure indicator, if at least 75% of the coercion
-  model's risk-raising SHAP evidence comes from payee/amount features (including the "do
-  you know this person" answer), the model's concern is not counted
-  (`PAYEE_AMOUNT_ONLY_SHARE`). Together, the two gates guarantee that **an unknown payee or
-  a high amount can never establish coercion on its own**.
-- **Rule revision v2.** This was made on validation evidence after the first test run, and
-  is recorded in the model card:
-  - "Someone is guiding me" is severe only during a call with an unknown number.
-  - The "I know this payee" contradiction is "soft": shown to the user, but it doesn't
-    trigger R4.
-- **Cut-offs come from validation.**
-
-  | Stage | Model | WARN (medium) | HOLD (high) | Rule cap |
-  |---|---|---|---|---|
-  | Pre-pause | RandomForest | 0.170 (recall ≥ 0.90) | 0.699 (precision ≥ 0.90) | 30 |
-  | Post-pause | XGBoost | 0.307 | 0.778 | 27 |
-
-- **Two-stage flow.** Final decision = max(pre-pause, post-pause). Answers can raise a
-  decision but never lower it, because coached victims lie.
-
-### 2.5 Fusion decision matrix (`fusion/engine.py`)
-
-> Phase 5 changes, all documented in `safepay/fusion/engine.py`:
-> - **R6b:** a new payee plus an amount ≥ 5× the usual, with coercion low, gives
->   WARN + VERIFY as an "unusual payment check, not a coercion finding".
-> - **Stage rule:** at pre-pause, R3 gives WARN so the questions come first, because the
->   pre-pause medium band is a screening level chosen for recall. R3's HOLD applies after
->   the answers.
-
-Rules are checked top to bottom and the first match wins. Afterwards, the split and
-trust adjustments are applied.
+Rules are checked top to bottom and the first match wins. Afterwards, the split and trust
+adjustments are applied. "Payment" is the payment check's band.
 
 | # | Condition | Decision |
 |---|---|---|
-| 1 | Any severe coercion indicator | COOLING-OFF + SIMULATED HOLD |
-| 2 | Coercion `high` (any mule status) | HOLD |
-| 3 | Mule `high` and coercion ≥ `medium` | HOLD |
-| 4 | Contradiction and coercion ≥ `medium` | HOLD |
-| 5 | Coercion `medium` | WARN + VERIFY |
-| 6 | Mule `elevated`/`high` and coercion `low` | WARN + VERIFY ("This account shows suspicious money movement") |
-| 7 | Otherwise | ALLOW |
+| R1 | Any severe warning sign | COOLING-OFF + SIMULATED HOLD |
+| R2 | Payment `high` (any mule status) | HOLD |
+| R3 | Mule `high` and payment ≥ `medium` | HOLD (WARN at the first pass, so the questions come first) |
+| R4 | Strong contradiction and payment ≥ `medium` | HOLD |
+| R5 | Payment `medium` | WARN + VERIFY |
+| R6 | Mule `elevated`/`high` and payment `low` | WARN + VERIFY ("This account shows suspicious money movement") |
+| R6b | New payee and amount ≥ 5× usual, payment `low` | WARN + VERIFY (unusual-payment check) |
+| R7 | Otherwise | ALLOW |
 | + | Splitting pattern detected | Raised to at least WARN + VERIFY |
-| + | Mule `insufficient_history` / `unavailable` | Rows 3 and 6 can't fire; decided on coercion only and **stated in the explanation** |
-| − | Trusted beneficiary or matching planned payment | Lowered by one level, **never** when a severe indicator is present |
+| − | Trusted beneficiary or matching planned payment | Lowered by one level, **never** when a severe sign is present |
+
+### 2.5 Installable app, QR and live monitor
+
+- **PWA.** `static/pwa/manifest.webmanifest` (name SafePay Shield, scope and start URL `/`,
+  standalone, 192/512 and maskable icons drawn from the favicon shield by `scripts/make_app_icons.py`).
+  The service worker is served from `/sw.js` with `Service-Worker-Allowed: /` and registered from
+  `base.html` with scope `/`. It is network-first and never caches `/api/`, so a decision is always
+  the server's.
+- **QR.** `static/js/qr.js` reads `upi://pay?pa=&pn=&am=` with the browser's `BarcodeDetector` (camera
+  or uploaded image). The **Scan QR** button beside the UPI ID field opens a scan screen inside the
+  phone mockup and hands the UPI ID and amount to the existing flow. HTTPS is needed for the camera;
+  a Cloudflare quick tunnel provides it for the phone.
+- **Monitor.** `safepay/monitor.py` is called from `/api/assess` and `/api/payments/confirm` (inside
+  try/except, so it can never break a payment). One entry per payment, keyed by its first
+  assessment id, newest 200 kept in memory. The client is "phone" when the User-Agent is Android,
+  iPhone or mobile, else "laptop". `/api/monitor` serves the list to `/monitor` (by URL only, not in
+  the nav), which polls every 2 seconds.
+- **Blind Test Lab (paused).** The nav item is hidden; `/api/lab/random` returns 503 until the lab is
+  rebuilt on labelled held-out FIH26 rows. `/api/lab/what-if` runs on the FIH26 models.
 
 ### 2.6 Privacy
 
 - Only derived indicators are stored, never raw call audio, screen content or contact lists.
-- VPAs are masked in logs (`ra****@okbank`).
+- VPAs are masked in logs and on `/monitor` (`ra****@demobank`).
 - Trusted-contact alerts are simulated, consent-gated and sent on HOLD only. The amount
   appears as a range only.
 - A real SDK would need explicit consent under the DPDP Act, 2023.
 
 ## 3. Folder structure
 
-The project root is this folder (`safepay_sheild/`). The provided pkl is **copied** into
-`models/`, and the original stays untouched.
-
 ```
 safepay_sheild/
-├── app.py                      # Flask app factory, registers blueprints, loads models once
+├── app.py  run_dev.py          # Flask app factory (loads both models once); dev server (PORT env)
 ├── config.py                   # every threshold, weight, path and cut-off, each with a comment
-├── requirements.txt            # scikit-learn==1.6.1 pinned
-├── README.md
-├── DEMO_SCRIPT.md
-├── docs/ARCHITECTURE.md        # this file
-├── models/
-│   ├── safepay_mule_model.pkl          # provided, read-only copy
-│   ├── coercion_model_prepause.pkl
-│   ├── coercion_model_postpause.pkl
-│   └── coercion_model_card.json        # features, metrics, date, data source, "synthetic — feasibility only"
-├── data/
-│   ├── coercion/               # unzipped dataset
-│   └── rbih/                   # optional; absent right now
+├── requirements.txt            # scikit-learn==1.6.1 pinned;  render.yaml (unchanged)
+├── README.md  DATA_CARD.md
+├── docs/                       # ARCHITECTURE.md (this file), DEMO_AND_JUDGE_QA.md
+├── models/                     # mule_model.joblib, fraud_model.joblib (not in git)
+├── data/fih26/                 # payee_directory.csv; demo CSVs, mule_v4.csv, fraud_v3.csv (not in git)
 ├── safepay/
-│   ├── db.py                   # SQLite schema and helpers
-│   ├── seed.py                 # fictional users, payees, histories, scenarios
-│   ├── context.py              # builds the assessment context and tags input sources
-│   ├── validation.py           # VPA, amount, enum and bool checks
-│   ├── mule/      loader.py  features.py  predictor.py
-│   ├── coercion/  rules.py  model.py  answer_check.py  scoring.py
+│   ├── db.py  seed.py  validation.py  assess.py  ui_summary.py  scenarios.py  monitor.py
+│   ├── risk_level.py  challenge.py (Lab, paused)
+│   ├── mule/      loader.py  predictor.py
+│   ├── fraud/     features.py  model.py
+│   ├── coercion/  rules.py  answer_check.py  scoring.py
 │   ├── behaviour/ profile.py  splitting.py
 │   ├── fusion/    engine.py
 │   ├── alerts/    trusted_contact.py
-│   ├── explain/   shap_utils.py          # shared SHAP code, with a documented fallback
-│   ├── i18n/      en.json  hi.json  mr.json  __init__.py
-│   └── api/       users payees mule coercion assess payments history contacts
-│                  beneficiaries planned feedback metrics scenarios health
-├── scripts/
-│   ├── probe_mule_history.py   # evidence for MULE_MIN_HISTORY_TXNS
-│   ├── train_coercion_model.py
-│   ├── evaluate_system.py
-│   └── run_scenarios.py
-├── templates/  static/{css,js}
-├── reports/                    # generated JSON, CSV and PNG only
+│   ├── i18n/      en.json  hi.json  mr.json
+│   └── api/       assess payments payees metrics scenarios dashboard health lab ui ...
+├── scripts/       build_payee_directory.py  make_test_qr.py  make_app_icons.py  run_scenarios.py
+├── templates/     base pay dashboard evaluation settings lab monitor
+├── static/        css/  js/ (pay, qr, monitor, sw, ...)  pwa/  qr/
+├── reports/       fih26_eval.json, scenarios.json
 └── tests/
 ```
 
-## 4. Demo scenarios: changes from the original plan
+## 4. Demo scenarios: design notes
 
-| # | Change |
+| # | Note |
 |---|---|
-| 1 | **Ramesh, digital arrest.** The payee has 2 recorded transactions, so the mule result is `insufficient_history` and the model is not called. A mule-only system has nothing to flag and would ALLOW. SafePay Shield returns HOLD from coercion alone: a severe digital-arrest pattern, plus the contradiction between "no one is guiding me" and a 2-hour video call with an unknown number. |
-| 12 | **Payee with no history.** This now shows the *other* side: an everyday, low-pressure payment to a payee with zero transactions. Expected result: **ALLOW**, decided on coercion only, with the reason stated. This proves `insufficient_history` doesn't cause friction by itself. |
-
-Payees needing an `elevated` or `high` mule score (scenarios 3, 5 and 10) get seeded
-histories at or above the minimum. Phase 4 checks each payee's actual score against the
-model before the scenario's expected decision is locked in. See open question 1.
-
-## 5. Resolved questions
-
-1. **RESOLVED (Phase 3).** The demo mule payees are built from real RBIH accounts.
-   `scripts/build_demo_payees.py` picks labelled accounts from the evaluation sample whose
-   label and actual model score both fit the role (seed 42), then pseudonymises them.
-   Provenance is in `data/demo/rbih_payee_provenance.json`. The original question:
-   **What a "mule-like" history looks like to this model.** In the probe, classic
-   mule patterns (many senders, fast send-on, reversals) scored **low** at every size,
-   while some ordinary histories of 20–100 transactions scored 0.10–0.32. Without the
-   RBIH data we can't seed realistic mule payees. Options:
-   - (a) Add RBIH Phase 2 parquet files to `data/rbih/`, and demo payees are built from
-     real held-out account profiles. **Preferred.**
-   - (b) Generate candidate histories and keep the ones the model actually scores
-     `elevated` or `high`. The demo then labels them "scored high by the mule model",
-     not "realistic mule behaviour".
-2. **Git.** The current git repository is the whole user home folder. The plan is to
-   run `git init` inside this project folder in Phase 3, so the project gets its own
-   repository.
+| 1 | **Ramesh, digital arrest.** The payee isn't linked to a scored account, so the receiver isn't checked. A mule-only system has nothing to flag and would ALLOW. SafePay Shield returns HOLD from the payer side alone: a severe digital-arrest pattern, plus the contradiction between "no one is guiding me" and a 2-hour video call with an unknown number. |
+| 5 | **Romance scam.** Expected WARN or HOLD: the fraud model sees a large first payment to a new person late at night as high risk. |
+| 10 | **Genuine payer, mule account.** Rs 4,000, so that the receiver check alone raises the WARN. |
+| 12 | **Payee not checked.** An everyday, low-pressure payment to an unchecked payee: **ALLOW**, with the reason stated. This proves `insufficient_history` doesn't cause friction by itself. |

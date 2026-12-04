@@ -1,7 +1,7 @@
-"""GET /api/metrics: reads the generated reports in reports/. Nothing is computed on the fly.
+"""GET /api/metrics: our own test results on FIH26 synthetic data (reports/fih26_eval.json),
+plus the demo-scenario results (reports/scenarios.json).
 
-Each block names its dataset and caveat. A missing report shows status "not_generated"
-with the script that creates it.
+Nothing is computed on the fly. A missing report shows status "not_generated".
 """
 import json
 
@@ -11,24 +11,12 @@ import config
 
 bp = Blueprint("metrics", __name__)
 
-REPORTS = {
-    "system_evaluation": ("evaluation.json", "scripts/evaluate_system.py"),
-    "scenarios": ("scenarios.json", "scripts/run_scenarios.py"),
-    "coercion_training": ("coercion_training.json", "scripts/train_coercion_model.py"),
-    "mule_rbih": ("rbih_mule_eval.json", "scripts/evaluate_mule_rbih.py"),
-    "mule_history_probe": ("mule_history_probe.json", "scripts/probe_mule_history.py"),
-}
-
 
 @bp.get("/metrics")
 def metrics():
-    out = {}
-    for key, (fname, script) in REPORTS.items():
-        p = config.REPORTS_DIR / fname
-        out[key] = json.loads(p.read_text()) if p.exists() else {"status": "not_generated", "generate_with": script}
-    card = config.COERCION_MODEL_CARD
-    out["coercion_model_card"] = json.loads(card.read_text()) if card.exists() else {"status": "not_generated"}
-    charts = sorted(p.name for p in config.REPORTS_DIR.glob("*.png")) if config.REPORTS_DIR.exists() else []
-    return jsonify(reports=out, charts=charts,
-                   banner="Synthetic data — feasibility only. Mule metrics on RBIH may be optimistic "
-                          "(possible overlap with training data).")
+    p = config.EVAL_REPORT
+    report = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"status": "not_generated"}
+    s = config.REPORTS_DIR / "scenarios.json"           # written by scripts/run_scenarios.py
+    scenarios = json.loads(s.read_text(encoding="utf-8")) if s.exists() else {"status": "not_generated"}
+    return jsonify(report=report, scenarios=scenarios,
+                   banner="Our own tests on FIH26 synthetic data (D5 Lite): feasibility only, not real-world accuracy.")

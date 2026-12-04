@@ -1,5 +1,8 @@
 """Phase 8: Blind Test Lab (random held-out cases) and the what-if counterfactual endpoint.
 
+The Blind Test Lab is paused (its nav item is hidden; page and code stay) until it is rebuilt on labelled
+held-out FIH26 rows. Its random-draw tests are kept but skipped. What-if runs on the FIH26 models.
+
 These exist to answer "the demo only shows values you picked": the lab scores rows the models
 never trained on, and what-if re-runs the real pipeline. The tests pin the properties that make
 those claims true.
@@ -38,6 +41,7 @@ def test_lab_page_renders(lab):
     assert r.status_code == 200 and "Blind Test Lab" in r.get_data(as_text=True)
 
 
+@pytest.mark.skip(reason="Blind Test Lab paused: needs labelled held-out FIH26 rows (old coercion data removed)")
 def test_random_rows_are_held_out_and_truth_is_returned(lab):
     out = _strict(lab.get("/api/lab/random?n=40&seed=11"))
     assert out["rows_in_training_set"] == 0
@@ -51,6 +55,7 @@ def test_random_rows_are_held_out_and_truth_is_returned(lab):
     assert m["baseline"]["name"].startswith("Rule")
 
 
+@pytest.mark.skip(reason="Blind Test Lab paused: needs labelled held-out FIH26 rows (old coercion data removed)")
 def test_seed_replays_exactly_and_unseeded_draws_differ(lab):
     a = _strict(lab.get("/api/lab/random?n=30&seed=5"))
     b = _strict(lab.get("/api/lab/random?n=30&seed=5"))
@@ -60,15 +65,27 @@ def test_seed_replays_exactly_and_unseeded_draws_differ(lab):
     assert c["seed"] != 5 and [x["txn_id"] for x in c["results"]] != [x["txn_id"] for x in a["results"]]
 
 
+@pytest.mark.skip(reason="Blind Test Lab paused: needs labelled held-out FIH26 rows (old coercion data removed)")
 def test_balanced_draw_is_half_coerced(lab):
     out = _strict(lab.get("/api/lab/random?n=20&balanced=1&seed=3"))
     assert sum(r["truth"]["label_coerced"] for r in out["results"]) == 10
 
 
+@pytest.mark.skip(reason="Blind Test Lab paused: needs labelled held-out FIH26 rows (old coercion data removed)")
 def test_no_history_rows_serialise_without_nan(lab):
     out = _strict(lab.get("/api/lab/random?n=200&seed=21"))
     no_hist = [r for r in out["results"] if r["truth"]["payee_profile"] == "new_no_history"]
     assert no_hist and all(r["mule"]["rbih_account"] is None for r in no_hist)
+
+
+def test_random_draw_is_paused_until_labelled_rows_exist(lab):
+    r = lab.get("/api/lab/random?n=1")
+    assert r.status_code == 503 and "labelled" in r.get_json()["message"]
+
+
+def test_lab_nav_item_is_hidden_but_page_stays(lab):
+    html = lab.get("/").get_data(as_text=True)
+    assert '<a href="/lab" data-nav="lab" hidden>' in html
 
 
 @pytest.mark.parametrize("q", ["n=0", "n=1001", "n=abc", "seed=x"])
@@ -76,6 +93,7 @@ def test_random_rejects_bad_params(lab, q):
     assert lab.get(f"/api/lab/random?{q}").status_code == 400
 
 
+@pytest.mark.skip(reason="Blind Test Lab paused: needs labelled held-out FIH26 rows (old coercion data removed)")
 def test_lab_decisions_match_full_shap_computation():
     """The SHAP shortcut (only rows where the pressure gate can matter) must not change any result."""
     from safepay import challenge
@@ -102,12 +120,12 @@ def test_what_if_base_matches_assess_and_probes_only_active_signals(lab):
     real = lab.post("/api/assess", json=body).get_json()
     w = _strict(lab.post("/api/lab/what-if", json=body))
     assert w["base"]["decision"] == real["decision"]
-    assert math.isclose(w["base"]["coercion_score"], real["coercion"]["coercion_score"])
+    assert math.isclose(w["base"]["risk_level"], real["coercion"]["risk_level"])
     ids = {p["id"] for p in w["probes"]}
     assert {"no_call", "typed_vpa", "calm_typing", "no_app_switch"} <= ids
     assert not ids & {"no_screen_share", "no_remote_app", "no_fd", "daytime"}      # not active -> not probed
     no_call = next(p for p in w["probes"] if p["id"] == "no_call")
-    assert no_call["delta"] < 0                       # removing the unknown call lowers coercion risk
+    assert no_call["delta"] < 0                       # removing the unknown call lowers the risk level
     assert [s["amount"] for s in w["amount_sweep"]] == sorted(s["amount"] for s in w["amount_sweep"])
 
 
@@ -124,7 +142,7 @@ def test_what_if_requires_situation(lab):
     assert lab.post("/api/lab/what-if", json={"user_id": "1", "situation": SIT}).status_code == 400
 
 
-def test_requirements_pin_xgboost():
-    """The saved coercion models are XGBoost; without it the app silently runs with no coercion model."""
+def test_requirements_pin_scikit_learn():
+    """Both FIH26 models were saved with scikit-learn 1.6.1; another version raises a version warning."""
     reqs = (ROOT / "requirements.txt").read_text()
-    assert any(line.startswith("xgboost") for line in reqs.splitlines())
+    assert "scikit-learn==1.6.1" in reqs.splitlines()

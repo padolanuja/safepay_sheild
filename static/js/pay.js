@@ -22,10 +22,16 @@
     "rule": { key: "why.legend.rule", cls: "src-rule" },
     "model_prediction:coercion": { key: "why.legend.ml", cls: "src-ml" },
     "model_prediction:mule": { key: "why.legend.mule", cls: "src-mule" },
+    "model_prediction:fraud": { key: "why.legend.ml", cls: "src-ml" },
+    "model_score:mule": { key: "why.legend.mule", cls: "src-mule" },
     "rule:splitting": { key: "why.legend.split", cls: "src-split" },
   };
   const ICON = { ALLOW: "check-circle", WARN: "alert", HOLD: "octagon" };
   const ic = (n, c) => SP.icon(n, c);
+  // Risk level: the server maps each model score onto one 0-100 display scale (Medium from 10, High
+  // from 40). It is a ranking position, not a percentage chance, so it is never shown with a % sign.
+  const RL_MARKS = [0.10, 0.40];
+  const rl = v => (v === null || v === undefined ? "–" : String(Math.round(v)));
   // Where each device signal would come from in a production Android SDK.
   const PROD_SOURCE = {
     on_voice_call: "TelephonyManager call state", on_video_call: "Audio mode + foreground VoIP app",
@@ -270,7 +276,10 @@
 
   // ------------------------------------------------------------------ phone screens
   const screen = () => $("#screen");
-  function stopTimer() { if (st.timer) { clearInterval(st.timer); st.timer = null; } }
+  function stopTimer() {
+    if (st.timer) { clearInterval(st.timer); st.timer = null; }
+    if (st.stopScan) { st.stopScan(); st.stopScan = null; }
+  }
 
   function renderForm() {
     stopTimer(); st.screen = "form";
@@ -280,7 +289,8 @@
         <span class="acct">${ic("user")} ${SP.esc(u.name)}</span></div>
       <form id="payForm" class="pay-form" novalidate>
         <label class="field"><span>${SP.esc(SP.t("pay.upi_id"))}</span>
-          <input id="vpa" autocomplete="off" inputmode="email" placeholder="${SP.esc(SP.t("pay.upi_placeholder"))}" value="${SP.esc(st.form.vpa)}"></label>
+          <div class="vpa-row"><input id="vpa" autocomplete="off" inputmode="email" placeholder="${SP.esc(SP.t("pay.upi_placeholder"))}" value="${SP.esc(st.form.vpa)}">
+          <button type="button" class="btn btn-outline btn-sm" id="scanBtn">${ic("scan")} ${SP.esc(SP.t("pay.scan_qr"))}</button></div></label>
         <div id="payeeInfo" class="payee-info"></div>
         <label class="field"><span>${SP.esc(SP.t("pay.amount"))}</span>
           <div class="amount-wrap"><span>₹</span><input id="amount" inputmode="numeric" placeholder="0" value="${SP.esc(st.form.amount)}"></div></label>
@@ -296,7 +306,40 @@
     vpa.addEventListener("input", e => { cap.input("vpa", e); st.form.vpa = vpa.value.trim(); clearTimeout(deb); deb = setTimeout(lookup, 350); });
     amt.addEventListener("input", e => { cap.input("amount", e); amt.value = amt.value.replace(/[^0-9]/g, ""); st.form.amount = amt.value; });
     $("#payForm").addEventListener("submit", e => { e.preventDefault(); pay(); });
+    $("#scanBtn").addEventListener("click", e => { e.preventDefault(); renderScan(); });
     lookup();
+  }
+
+  // Scan QR: camera or an uploaded image. A UPI QR (upi://pay?pa=&pn=&am=) fills in the UPI ID and
+  // amount, then the usual payment form takes over. Decoding uses the browser's BarcodeDetector
+  // (Android Chrome over HTTPS); browsers without it say so and offer the UPI ID field instead.
+  function renderScan() {
+    stopTimer(); st.screen = "scan";
+    screen().innerHTML = `<div class="scan">
+      <h3>${SP.esc(SP.t("scan.title"))}</h3>
+      <div class="scan-view"><video id="scanVideo" playsinline muted></video><span class="scan-frame" aria-hidden="true"></span></div>
+      <p id="scanMsg" class="muted small scan-msg" role="status">${SP.esc(SP.t("scan.hint"))}</p>
+      <label class="btn btn-outline btn-block">${SP.esc(SP.t("scan.upload"))}<input id="scanFile" type="file" accept="image/*" hidden></label>
+      <button type="button" class="btn btn-ghost btn-block" id="scanManual">${SP.esc(SP.t("scan.manual"))}</button></div>`;
+    const msg = k => { const m = $("#scanMsg"); if (m) { m.textContent = SP.t(k); m.classList.add("form-err"); } };
+    const use = text => {
+      const q = SP.qr.parse(text);
+      if (!q) { msg("scan.invalid"); return false; }
+      st.form = { vpa: q.vpa, amount: q.amount ? String(q.amount) : "" };
+      cap.begin();
+      log(`QR scanned: ${q.vpa.replace(/^(.{2}).*(@.*)$/, "$1•••$2")}${q.amount ? " · " + SP.inr(q.amount) : ""}`, "measured");
+      renderForm();
+      return true;
+    };
+    st.stopScan = SP.qr.startCamera($("#scanVideo"), text => { st.stopScan = null; if (!use(text)) renderScan(); },
+      err => { msg(err === "unsupported" ? "scan.unsupported" : "scan.no_camera"); const v = $(".scan-view"); if (v) v.classList.add("off"); });
+    $("#scanFile").addEventListener("change", async e => {
+      const f = e.target.files[0]; if (!f) return;
+      if (!SP.qr.supported) { msg("scan.unsupported"); return; }
+      try { const text = await SP.qr.fromFile(f); if (!text) msg("scan.not_found"); else use(text); }
+      catch (err) { msg("scan.not_found"); }
+    });
+    $("#scanManual").addEventListener("click", renderForm);
   }
 
   async function lookup() {
@@ -311,7 +354,7 @@
       const initials = p.display_name.split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase();
       box.innerHTML = `<div class="payee-card"><span class="avatar">${SP.esc(initials)}</span>
         <div><strong>${SP.esc(p.display_name)}</strong>
-        <div class="small muted">${p.history_transactions ? SP.esc(SP.t("pay.history", { n: p.history_transactions.toLocaleString("en-IN") })) : SP.esc(SP.t("pay.no_history"))}</div></div>
+        <div class="small muted">${SP.esc(SP.t(p.history_available ? "pay.history" : "pay.no_history"))}</div></div>
         ${p.new_for_user ? `<span class="badge b-new">${SP.esc(SP.t("pay.new_payee"))}</span>` : `<span class="badge b-known">${SP.esc(SP.t("pay.known_payee"))}</span>`}</div>`;
     } catch (e) {
       box.innerHTML = `<div class="payee-card unknown"><span class="avatar">?</span><div class="small">${SP.esc(SP.t("pay.not_in_directory"))}</div>
@@ -509,6 +552,7 @@
   }
 
   function rerenderScreen() {
+    if (st.screen === "scan") return renderScan();
     if (!st.flow || st.screen === "form") return renderForm();
     if (st.screen.startsWith("questions")) return renderQuestions(st.screen.split(":")[1]);
     if (st.screen === "hold") return renderHold();
@@ -570,8 +614,20 @@
     return v === "" ? label : `${label} · ${v}`;
   }
 
+  function fraudValue(id, v) {
+    if (v === undefined || v === null) return "";
+    if (id === "amount" || id === "amt_1h") return compactInr(v);
+    if (id === "hr") return String(v).padStart(2, "0") + ":00";
+    if (id === "vs_usual" || id === "vs_max") return (v >= 10 ? Math.round(v) : Number(v).toFixed(1)) + "×";
+    if (id === "new_payee") return v ? SP.t("q.know.yes") : SP.t("q.know.no");
+    if (id === "gap") return v < 120 ? Math.round(v) + " s" : v < 7200 ? Math.round(v / 60) + " min" : v < 172800 ? Math.round(v / 3600) + " h" : Math.round(v / 86400) + " days";
+    return Math.round(v).toLocaleString("en-IN");
+  }
+
   function factorLabel(f, inputs) {
     if (f.source === "rule") return SP.has("rule." + f.id) ? SP.t("rule." + f.id) : f.text;
+    if (f.source === "model_prediction:fraud") { const v = fraudValue(f.id, f.value); return SP.t("feat.fraud." + f.id) + (v === "" ? "" : " · " + v); }
+    if (f.source === "model_score:mule") return SP.t("recv.reason." + f.id);
     if (f.source === "rule:splitting") return SP.t("split." + f.id);
     return featLabel(f.id, f.value, inputs);
   }
@@ -629,17 +685,17 @@
 
     const muleOk = m.status === "ok";
     const muleTxt = muleOk
-      ? `<div class="g-num">${SP.pct(m.mule_probability)}</div><div class="g-band">${SP.esc(SP.t("band." + m.band))}</div>`
+      ? `<div class="g-num">${rl(m.risk_level)}</div><div class="g-band">${SP.esc(SP.t("band." + m.band))}</div><div class="g-note">${SP.esc(SP.t("why.risk_level"))}</div>`
       : `<div class="g-num off">${SP.esc(SP.t("why.not_checked"))}</div><div class="g-note">${SP.esc(m.status === "insufficient_history"
           ? SP.t("why.too_little_history", { n: m.transactions, min: m.min_history }) : SP.t("why.model_unavailable"))}</div>`;
-    const cut = c.cutoffs;
     html += `<div class="gauges">
       <div class="gauge-card ${muleOk ? "" : "is-off"}"><h4>${ic("bank")} ${SP.esc(SP.t("why.mule"))}</h4>
-        ${gauge(muleOk ? m.mule_probability : 0, [0.10, 0.40], muleOk ? m.band : "low", !muleOk)}${muleTxt}
+        ${gauge(muleOk ? m.risk_level / 100 : 0, RL_MARKS, muleOk ? m.band : "low", !muleOk)}${muleTxt}
         <div class="src-tag src-mule">${SP.esc(SP.t("why.legend.mule"))}</div></div>
       <div class="gauge-card"><h4>${ic("user")} ${SP.esc(SP.t("why.coercion"))}</h4>
-        ${gauge(c.band === "high" && c.severe ? 1 : c.coercion_score, [cut.medium, cut.high], c.band, false)}
-        <div class="g-num">${SP.pct(c.coercion_score)}</div><div class="g-band">${SP.esc(SP.t("band." + c.band))}${c.severe ? ` · <span class="tag tag-severe">${SP.esc(SP.t("why.severe"))}</span>` : ""}</div>
+        ${gauge(c.risk_level / 100, RL_MARKS, c.band, false)}
+        <div class="g-num">${rl(c.risk_level)}</div><div class="g-band">${SP.esc(SP.t("ui.payer." + c.band))}${c.severe ? ` · <span class="tag tag-severe">${SP.esc(SP.t("why.severe"))}</span>` : ""}</div>
+        <div class="g-note">${SP.esc(SP.t("why.risk_level"))}</div>
         <div class="src-tag src-ml">${SP.esc(SP.t("why.legend.rule"))} + ${SP.esc(SP.t("why.legend.ml"))}</div></div>
     </div>`;
 
@@ -656,7 +712,7 @@
           ${SP.lang === "en" && f.source === "rule" ? `<span class="f-ev">${SP.esc(f.text)}</span>` : ""}</div>
           <div class="f-track"><span class="f-bar ${s.cls} ${f.impact === null ? "pattern" : ""}" style="width:${w.toFixed(1)}%"></span></div></li>`;
       }).join("")}</ol>
-      <div class="legend">${Object.values(SOURCE).map(s => `<span><i class="sw ${s.cls}"></i>${SP.esc(SP.t(s.key))}</span>`).join("")}</div>`;
+      <div class="legend">${Object.values(SOURCE).filter((s, i, all) => all.findIndex(o => o.key === s.key) === i).map(s => `<span><i class="sw ${s.cls}"></i>${SP.esc(SP.t(s.key))}</span>`).join("")}</div>`;
     }
 
     if (c.contradictions.length) html += `<h3 class="why-h">${SP.esc(SP.t("why.contradictions"))}</h3>` +
@@ -705,14 +761,14 @@
     if (w.error) { body.innerHTML = `<p class="form-err">${SP.esc(w.error)}</p>`; return; }
     const base = w.base;
     let html = `<p class="lead">Each row re-runs the <b>same models and rules</b> with one signal removed. A scripted demo can't do this: the answer is computed, not looked up.</p>
-      <div class="wi-base"><span>Current first check</span><span class="chip sm c-${base.decision}">${ic(ICON[base.decision])} ${base.decision}</span><span class="mono">coercion ${SP.pct(base.coercion_score)}</span></div>`;
+      <div class="wi-base"><span>Current first check</span><span class="chip sm c-${base.decision}">${ic(ICON[base.decision])} ${base.decision}</span><span class="mono">risk level ${rl(base.risk_level)}</span></div>`;
     if (!w.probes.length) html += `<p class="muted">No pressure signals are active, so there is nothing to remove. Add a call or screen share and pay again.</p>`;
     else {
-      const maxD = Math.max(0.05, ...w.probes.map(p => Math.abs(p.delta)));
+      const maxD = Math.max(5, ...w.probes.map(p => Math.abs(p.delta)));
       html += `<ol class="wi-list">${w.probes.map(p => `<li class="${p.flips ? "flip" : ""}">
         <div class="wi-label">${SP.esc(p.label)}${p.flips ? ` <span class="tag tag-flip">changes decision</span>` : ""}</div>
         <div class="wi-row"><div class="wi-bar"><span class="${p.delta <= 0 ? "down" : "up"}" style="width:${(100 * Math.abs(p.delta) / maxD).toFixed(1)}%"></span></div>
-          <span class="mono wi-delta">${p.delta > 0 ? "+" : ""}${(100 * p.delta).toFixed(1)} pts</span>
+          <span class="mono wi-delta">${p.delta > 0 ? "+" : ""}${p.delta.toFixed(1)} pts</span>
           <span class="chip sm c-${p.decision}">${ic(ICON[p.decision])} ${p.decision}</span></div></li>`).join("")}</ol>`;
       if (base.decision === "HOLD" && !w.probes.some(p => p.flips))
         html += `<div class="callout callout-gentle"><span class="callout-ico">${ic("info")}</span><p>No single change lifts the hold: several independent warning signs agree. That's what makes this decision robust.</p></div>`;
@@ -726,14 +782,14 @@
     const xs = pts.map(p => Math.log10(p.amount)), x0 = Math.min(...xs), x1 = Math.max(...xs);
     const X = v => P + (W - 2 * P) * (x1 === x0 ? 0.5 : (Math.log10(v) - x0) / (x1 - x0));
     const Y = v => H - P - (H - 2 * P) * v;
-    const path = pts.map((p, i) => `${i ? "L" : "M"}${X(p.amount).toFixed(1)},${Y(p.coercion_score).toFixed(1)}`).join(" ");
-    return `<svg class="sweep" viewBox="0 0 ${W} ${H}" role="img" aria-label="Coercion score by amount">
+    const path = pts.map((p, i) => `${i ? "L" : "M"}${X(p.amount).toFixed(1)},${Y(p.risk_level / 100).toFixed(1)}`).join(" ");
+    return `<svg class="sweep" viewBox="0 0 ${W} ${H}" role="img" aria-label="Risk level by amount">
       <line class="ax" x1="${P}" y1="${H - P}" x2="${W - P}" y2="${H - P}"/>
       ${[0, 0.5, 1].map(v => `<line class="grid" x1="${P}" x2="${W - P}" y1="${Y(v)}" y2="${Y(v)}"/><text class="tk" x="${P - 4}" y="${Y(v) + 3}" text-anchor="end">${v * 100}</text>`).join("")}
       <path class="ln" d="${path}"/>
-      ${pts.map(p => `<circle class="pt d-${p.decision} ${p.amount === Math.round(cur) ? "cur" : ""}" cx="${X(p.amount)}" cy="${Y(p.coercion_score)}" r="${p.amount === Math.round(cur) ? 6 : 4.5}"><title>${SP.inr(p.amount)}: ${p.decision} (${SP.pct(p.coercion_score)})</title></circle>
+      ${pts.map(p => `<circle class="pt d-${p.decision} ${p.amount === Math.round(cur) ? "cur" : ""}" cx="${X(p.amount)}" cy="${Y(p.risk_level / 100)}" r="${p.amount === Math.round(cur) ? 6 : 4.5}"><title>${SP.inr(p.amount)}: ${p.decision} (risk level ${rl(p.risk_level)})</title></circle>
         <text class="tk" x="${X(p.amount)}" y="${H - P + 14}" text-anchor="middle">${p.amount >= 1000 ? Math.round(p.amount / 1000) + "k" : p.amount}</text>`).join("")}
-    </svg><div class="legend"><span><i class="sw d-ALLOW"></i>ALLOW</span><span><i class="sw d-WARN"></i>WARN</span><span><i class="sw d-HOLD"></i>HOLD</span><span class="muted">y = coercion score (%), larger dot = this payment</span></div>`;
+    </svg><div class="legend"><span><i class="sw d-ALLOW"></i>ALLOW</span><span><i class="sw d-WARN"></i>WARN</span><span><i class="sw d-HOLD"></i>HOLD</span><span class="muted">y = risk level (0–100, not a percentage), larger dot = this payment</span></div>`;
   }
 
   // -- Inputs & sources: every value the engine saw and where it came from
@@ -741,7 +797,7 @@
     const r = st.flow.post || st.flow.pre;
     const mode = st.flow.mode;
     const label = (k, src) => {
-      if (src === "simulated_device_signal") {
+      if (["simulated_device_signal", "browser_observed", "client_reported", "simulated_demo"].includes(src)) {
         if (MEASURED.has(k)) return mode === "live" ? ["measured", "Measured live"] : ["manual", mode === "scenario" ? "Scenario script" : "Manual"];
         return ["emulated", "Emulated device event"];
       }
@@ -756,9 +812,21 @@
       <div class="src-summary">${["measured", "emulated", "user", "db", "manual"].filter(k => counts[k]).map(k =>
         `<span class="src-pill ${k}">${counts[k]} ${{ measured: "measured", emulated: "emulated", user: "user input", db: "from history", manual: "manual" }[k]}</span>`).join("")}</div>
       <div class="table-wrap"><table class="prov"><thead><tr><th>Signal</th><th class="num">Value</th><th>Source</th><th>Production source</th></tr></thead><tbody>
-      ${rows.map(x => `<tr><td>${SP.esc(SP.has("feat." + x.k) ? SP.t("feat." + x.k) : x.k)}</td><td class="num mono">${SP.esc(featValue(x.k, x.v))}</td>
+      ${rows.map(x => `<tr><td>${SP.esc(SP.has("feat." + x.k) ? SP.t("feat." + x.k) : x.k)}</td><td class="num mono">${SP.esc(x.k.startsWith("fraud.") ? fraudValue(x.k.slice(6), x.v) : featValue(x.k, x.v))}</td>
         <td><span class="src-pill ${x.l[0]}">${x.l[1]}</span></td><td class="muted small">${SP.esc(PROD_SOURCE[x.k] || (x.l[0] === "db" ? "Bank's transaction ledger" : "—"))}</td></tr>`).join("")}
+      ${scoreRows(r)}
       </tbody></table></div>`;
+  }
+
+  // Raw model scores (probabilities) with their cut-offs. The gauges show these on the Risk level scale.
+  function scoreRows(r) {
+    const m = r.mule, c = r.coercion, f = n => (n === null || n === undefined ? "—" : Number(n).toFixed(4));
+    const rows = [];
+    if (m.status === "ok") rows.push(["Mule model score (FIH26)", f(m.mule_probability), `Medium ≥ ${f(m.cutoffs.medium)}, High ≥ ${f(m.cutoffs.high)}`]);
+    if (c.fraud_probability !== null && c.fraud_probability !== undefined)
+      rows.push(["Fraud model score (FIH26)", f(c.fraud_probability), `Medium ≥ ${f(c.ml.cutoffs.medium)}, High ≥ ${f(c.ml.cutoffs.high)}`]);
+    rows.push(["Warning rules score", f(c.rule_score_normalised), `Medium ≥ ${f(c.rule_cutoffs.medium)}, High ≥ ${f(c.rule_cutoffs.high)}`]);
+    return rows.map(([k, v, note]) => `<tr><td>${SP.esc(k)}</td><td class="num mono">${v}</td><td><span class="src-pill db">Model output</span></td><td class="muted small">${SP.esc(note)}</td></tr>`).join("");
   }
 
   // ------------------------------------------------------------------ boot

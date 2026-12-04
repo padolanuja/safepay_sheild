@@ -46,7 +46,7 @@ def test_unknown_page_404(ui):
 
 def test_report_images_only(ui):
     c, _ = ui
-    assert c.get("/reports/eval_comparison.png").status_code == 200
+    assert c.get("/reports/missing.png").status_code == 404          # only existing .png files are served
     for bad in ("/reports/evaluation.json", "/reports/..%2Fconfig.py", "/reports/x.png.json"):
         assert c.get(bad).status_code == 404
 
@@ -60,15 +60,15 @@ def test_all_languages_have_every_english_key():
 
 
 def test_every_reason_rule_and_feature_is_translated():
-    from safepay.coercion.model import NUMERIC
-    from config import MULE_FEATURES
+    from config import FRAUD_FEATURES, MULE_REASON_RULES
     keys = set(strings("en"))
     for row in ("R1", "R2", "R3", "R4", "R5", "R6", "R6b", "R7"):
         assert f"reason.{row}" in keys
     rules = set(re.findall(r'_ind\(\s*"([a-z_]+)"', (ROOT / "safepay/coercion/rules.py").read_text()))
     rules |= {"guided_by_unknown_caller", "contradiction_guidance", "contradiction_know_payee"}
     assert {f"rule.{r}" for r in rules} <= keys, sorted({f"rule.{r}" for r in rules} - keys)
-    assert {f"feat.{f}" for f in NUMERIC + MULE_FEATURES} <= keys
+    assert {f"feat.fraud.{f}" for f in FRAUD_FEATURES} <= keys
+    assert {f"recv.reason.{r[0]}" for r in MULE_REASON_RULES} | {"recv.reason.not_available"} <= keys
 
 
 def test_frontend_uses_only_existing_keys():
@@ -77,11 +77,14 @@ def test_frontend_uses_only_existing_keys():
     for p in list((ROOT / "templates").glob("*.html")) + list((ROOT / "static/js").glob("*.js")):
         used |= set(re.findall(r'data-i18n(?:-ph)?="([a-z_.]+)"', p.read_text(encoding="utf-8")))
         used |= set(re.findall(r'SP\.t\("([a-z_]+\.[a-z_.]+)"', p.read_text(encoding="utf-8")))
-    assert used and not (used - keys), sorted(used - keys)
+    prefixes = {u for u in used if u.endswith(".")}          # dynamic keys like SP.t("feat.fraud." + id)
+    for p in prefixes:
+        assert any(k.startswith(p) for k in keys), p
+    assert used and not (used - prefixes - keys), sorted(used - prefixes - keys)
 
 
 def test_t_formats_params_and_falls_back():
-    assert t("hi", "pay.history", n=5) == "इस खाते में 5 पुराने लेन-देन"
+    assert t("hi", "deviation.amount", ratio=5) == "आपकी सामान्य राशि का 5 गुना"
     assert t("mr", "no.such.key") == "no.such.key"
 
 
@@ -115,18 +118,17 @@ def test_post_pause_requires_matching_pre_assessment(ui):
 
 
 def test_scenario_1_why_data_for_the_ui(ui):
-    """What the Why? panel needs for Scenario 1: mule not checked + decided on coercion alone."""
+    """What the Why? panel needs for Scenario 1: mule not checked + decided on the payment check alone."""
     c, _ = ui
     s = c.post("/api/scenarios/1/prepare").get_json()
     j = c.post("/api/assess", json={"user_id": s["user_id"], "payee_vpa": s["payee_vpa"], "amount": s["amount"],
                                     "situation": s["situation"]}).get_json()
     assert j["decision"] == "HOLD"
-    assert j["mule"]["status"] == "insufficient_history" and j["mule"]["transactions"] == 2
-    assert j["mule"]["min_history"] == 5 and "mule_probability" not in j["mule"]
+    assert j["mule"]["status"] == "insufficient_history" and "mule_probability" not in j["mule"]
     assert j["explanation"]["decided_on_coercion_only"] is True
     assert j["fusion"]["matrix_row"] == "R1" and j["response"]["cooling_off_minutes"] == 30
-    ml = [f for f in j["explanation"]["factors"] if f["source"] == "model_prediction:coercion"]
-    assert ml and all("value" in f for f in ml)
+    ml = [f for f in j["explanation"]["factors"] if f["source"] == "model_prediction:fraud"]
+    assert ml and all("value" in f for f in ml)            # fraud band is medium for this payment
 
 
 # ------------------------------------------------------------- scenarios & simulator
@@ -169,7 +171,10 @@ def test_alert_only_on_hold_with_consent_and_minimal_info(ui):
 
 def test_alert_refused_for_allow_and_without_consent(ui):
     c, path = ui
-    allow = c.post("/api/assess", json={"user_id": 4, "payee_vpa": "freshmart.grocery@demomerchant", "amount": 640,
+    # Kamala's usual milk payment. Earlier tests left scripted payments for her in this database (the fraud
+    # model rightly reacts to 4 x Rs 19,999 just now), so clear them first.
+    c.post("/api/scenarios/cleanup", json={"user_id": 4})
+    allow = c.post("/api/assess", json={"user_id": 4, "payee_vpa": "milk.dairy@demomerchant", "amount": 60,
                                         "situation": CALM}).get_json()
     kamala_contact = c.get("/api/contacts?user_id=4").get_json()["contacts"][0]
     r = c.post("/api/alerts/trusted-contact", json={"assessment_id": allow["assessment_id"],

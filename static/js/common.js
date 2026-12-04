@@ -50,8 +50,8 @@
       try {
         const h = await this.api("GET", "/api/health");
         const row = (ok, name, sub) => `<li><i class="led ${ok ? "on" : "off"}"></i><span>${name}</span><small>${sub}</small></li>`;
-        ul.innerHTML = row(h.models.coercion.loaded, "Coercion model", h.models.coercion.loaded ? "2 stages" : "offline")
-          + row(h.models.mule.loaded, "Mule model", h.models.mule.loaded ? "RF · RBIH" : "offline")
+        ul.innerHTML = row(h.models.fraud.loaded, "Fraud model", h.models.fraud.loaded ? "FIH26" : "offline")
+          + row(h.models.mule.loaded, "Mule model", h.models.mule.loaded ? "FIH26" : "offline")
           + row(h.database, "Rules + fusion", h.database ? "R1–R7" : "no DB");
       } catch (e) { ul.innerHTML = `<li><i class="led off"></i><span>Engine unreachable</span></li>`; }
     },

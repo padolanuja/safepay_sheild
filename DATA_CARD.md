@@ -1,88 +1,87 @@
-# SafePay Shield: Synthetic Victim-Coercion Dataset (v1)
+# SafePay Shield: Data card (FIH26)
 
-**What it is:** 20,000 synthetic UPI payment attempts, as the payer's app would see them at payment time. Each row is labeled **coerced** (the real account holder is paying because a scammer is pressuring or coaching them) or **genuine**.
-**Why synthetic:** no public dataset labels coercion from the payer's side, because payer-side signals stay inside bank and UPI apps. The RBIH mule dataset covers the **payee**. This dataset covers the **payer**, so the hybrid design can be prototyped end to end.
-**Method:** PaySim-style parameterised simulation with injected fraud scenarios (Lopez-Rojas et al.). Each scam scenario's signals come from published fraud research and reports (see the table below).
+> ⚠️ All data here is **synthetic** (FIH26, D5 Lite sample). It is not real transaction data. Model
+> results on it show the design is feasible; they are not real-world performance. Every UPI ID in the
+> app is made up, and every payer is fictional.
 
-> ⚠️ This is a synthetic, research-informed dataset for prototyping and demonstration. It is **not** real transaction data. Model metrics on it show the design is feasible; they are not real-world performance.
+## What is used
 
-## Composition (default: `--n 20000 --coerced-rate 0.12 --hard-share 0.25 --label-noise 0.01 --seed 42`)
-
-| Group | Rows | Meaning |
+| File | What it is | How the app uses it |
 |---|---|---|
-| `positive` | 2,400 | Coerced payments (label 1), 7 scam types |
-| `hard_negative` | 4,400 | Genuine payments that **look risky** (label 0) |
-| `normal_negative` | 13,200 | Everyday genuine payments (label 0) |
+| `models/mule_model.joblib` | Dict `{"model", "features"}`: a HistGradientBoosting classifier over 19 account features. Label: mule account. scikit-learn 1.6.1. | Loaded and checked at start-up (feature list, version). Scores come from `mule_v4.csv`. |
+| `models/fraud_model.joblib` | Dict `{"model", "features"}`: a HistGradientBoosting classifier over 9 payment features. Label: **payment made by a victim of fraud (scam or account takeover)**. scikit-learn 1.6.1. | Scores every payment live, from the paying account's earlier debits. |
+| `data/fih26/mule_v4.csv` | Mule score for every scored account. | Mule cut-offs (95th and 99th percentiles) and each demo payee's score. Not in git (6 MB). |
+| `data/fih26/fraud_v3.csv` | The top 1,000,000 of 12,079,884 scored debits, by fraud score. | Fraud cut-offs: the scores at rank 603,994 (overall top 5%) and rank 120,799 (overall top 1%). Not in git (39 MB). |
+| `data/fih26/demo_payees.csv` | 20 demo accounts with `quick_out`, `night_share`, `age_days`, `senders`, `receivers`. | Approximate receiver reasons only. Its `mule_score` column is an older export and is **not** used. |
+| `data/fih26/demo_payments.csv` | 20 demo debits with the 9 fraud features. | Reference only. Its `fraud_score` column is an older export and is not used. |
+| `data/fih26/payee_directory.csv` | 23 made-up UPI IDs, each linked to one FIH26 account. | The payees in the demo database. Built by `scripts/build_payee_directory.py`. |
 
-About 1% of labels are flipped on purpose (`label_noisy = 1`). This mimics real labels that are wrong because some scams go unreported and some fraud claims are false.
-Real coercion prevalence is far lower than 12%. The rate was raised for training; use `--coerced-rate` to simulate a realistic base rate.
+## Cut-offs
 
-**Scam types (positives):** investment_trading 28%, bank_kyc_impersonation 20%, digital_arrest 15%, job_task 15%, courier_customs 8%, family_emergency_voiceclone 8%, romance 6%.
+| Model | Medium (WARN level) | High (HOLD level) | Source |
+|---|---|---|---|
+| Mule | 0.015523 (95th percentile, top 5%) | 0.029169 (99th percentile, top 1%) | `mule_v4.csv` |
+| Fraud | 0.012199 (rank 603,994 of 12,079,884, top 5%) | 0.032726 (rank 120,799, top 1%) | `fraud_v3.csv`, sorted high to low |
 
-**Hard negatives:** large payment to a new payee (hospital, property token, fees), on a call with family while paying, senior paying family, FD broken for a genuine need, urgent night payment, first-time payment to a genuine investment platform.
+The values are in `config.py`. `scripts/build_payee_directory.py` and the tests re-check them
+against the files when the files are present.
 
-## How the research shaped the signals
+## Payee directory
 
-| Signal in dataset | Evidence | How it is modelled |
+| Level | Count | How they were chosen |
 |---|---|---|
-| `on_voice_call`, `on_video_call`, `caller_in_contacts`, `call_duration_min` | About 1 in 4 APP scams involve a live call; active-call detection raised in-progress APP detection by 120% in UK bank trials (LexisNexis). Telco "scam signal" from live calls (FICO + JT). | Call is very likely for impersonation, courier and voice-clone scams. Digital arrest uses long video calls (median about 140 min). Investment, job and romance scams rarely involve a call. |
-| `hesitation_events`, `segmented_typing`, `session_duration_sec`, `app_switches` | Coaching shows up as segmented typing, dead time and hesitation (BioCatch, Transmit Security, Ping Identity). Manipulated users type at unusual speeds and hesitate more (ITM Conf. 2026). | A latent "stress" level drives all of these. It is high for fear-based scams and low for greed-based ones. Seniors and urgent genuine cases also get moderate stress, so these signals alone can't decide the label. |
-| `screen_share_active`, `remote_access_app_installed_7d` | Remote-access tools and screen overlays are coercion signs (LexisNexis ThreatMetrix, industry analyses). | Common mainly in KYC impersonation (about 35–40%). |
-| `payee_is_new`, `amount_to_avg_ratio`, `amount_pct_of_balance` | Coached victims send money to a new payee (Mastercard/NuData). Manipulated payments look legitimate from the transaction side (BioCatch, OneSpan). | High for positives, but hard negatives share these on purpose. |
-| `payee_vpa_age_days`, `payee_prior_complaints` | Mule-account behaviour (link to the RBIH mule dataset). | About 55% of mule accounts are newly opened and 45% are older rented accounts. Only 30% have complaints at payment time. |
-| `fd_or_loan_liquidated_7d`, `new_payee_txns_24h` | Digital arrest victims are pushed to liquidate savings over repeated transfers (I4C/MHA case reporting). | High for digital arrest. Escalating payments for job and investment scams. |
-| `ans_know_payee`, `ans_someone_guiding`, `ans_purpose` | Victims are coached to lie when the bank intervenes (scam-warning practice). | Only 5–35% of coerced users admit someone is guiding them. Families helping honestly say "yes" about 45% of the time. |
-| Scam mix, ages, amounts | India: digital arrest cases rose to 1,23,672 in 2024 (₹1,918 cr) and fell to 17,264 in 2025 (I4C via ThePrint). Seniors are prime targets. Investment scams lead losses (UK Finance; I4C). | Ages skew older for digital arrest and voice clone (mean about 58–60) and younger for job scams (mean about 27). Amounts are capped at the ₹1 lakh UPI P2P limit, and larger losses show up across repeated transactions. |
+| High | 10 | Demo accounts whose `mule_v4.csv` score is in the top 1%. |
+| Medium | 3 | Picked from `mule_v4.csv` in the top 5% but not the top 1% (score only; reasons "not available"). |
+| Low | 10 | Demo accounts below the top 5%: family, landlord, shops, bills. |
 
-## Columns
+Receiver reasons (`MULE_REASON_RULES` in `config.py`) are shown only if the value is present and
+high: `quick_out` ≥ 0.40, `senders` ≥ 10, `receivers` ≥ 15, `age_days` ≤ 180, `night_share` ≥ 0.30.
+Because the demo CSV comes from an older export, these reasons are approximate.
 
-| Column | Type | Description |
+## Fraud features (computed in the app)
+
+From the paying account's earlier **successful** debits, excluding system entries
+(`safepay/fraud/features.py`): `amount`, `hr` (hour), `vs_usual` (amount ÷ average earlier debit),
+`vs_max` (amount ÷ largest earlier debit), `new_payee` (first debit to this payee), `gap` (seconds
+since the previous debit), `n_1h` and `n_24h` (other debits in the past 1 h / 24 h) and `amt_1h`
+(total of other debits in the past 1 h). With no earlier debits, the history features are missing
+(NaN), which the model accepts.
+
+## Our test results
+
+Our own tests on FIH26 synthetic data (D5 Lite). Average precision, next to random guessing (the
+share of positive cases):
+
+| Model | Test | Average precision | Random |
+|---|---|---|---|
+| Mule | Cross-validation | 0.117 | 0.0066 |
+| Mule | Later period, newly flagged accounts | 0.179 | 0.0028 |
+| Mule | Before flagging only | 0.015 | 0.0013 |
+| Fraud | Later period, estimated from a sample | 0.016 | 0.00023 |
+
+## Research behind the warning rules
+
+The hand-written warning rules (`safepay/coercion/rules.py`) catch what a payment model can't see.
+Each rule carries a source note that points here.
+
+| Signal | Evidence | How the rules use it |
 |---|---|---|
-| txn_id | str | Unique ID |
-| hour_of_day | int | 0–23 |
-| user_age, account_tenure_months | int | Payer profile |
-| avg_txn_amount_90d, balance_before_txn | float | Payer's normal spend and balance |
-| amount_inr | float | This payment (≤ ₹1,00,000) |
-| amount_to_avg_ratio, amount_pct_of_balance | float | Deviation from the payer's normal pattern |
-| payee_is_new, payee_in_contacts | 0/1 | Payee familiarity |
-| payee_type | P2P/P2M | Person or merchant |
-| payee_vpa_age_days, payee_prior_complaints | int | Payee risk (stand-in for the mule score) |
-| on_voice_call, on_video_call, call_duration_min | 0/1, float | Ongoing call during the payment |
-| caller_in_contacts, caller_is_international | 0/1 | Caller identity |
-| screen_share_active, remote_access_app_installed_7d | 0/1 | Device-control signals |
-| session_duration_sec, hesitation_events, segmented_typing, app_switches, vpa_pasted | num | Behavioural signals |
-| new_payee_txns_24h, amount_sent_new_payees_24h | num | Velocity |
-| fd_or_loan_liquidated_7d | 0/1 | Savings liquidation |
-| ans_know_payee | yes/unsure/no | Pause-screen question |
-| ans_someone_guiding | yes/no | Pause-screen question |
-| ans_purpose | category | Stated purpose |
-| **label_coerced** | 0/1 | **Target** |
-| scam_type, sample_group, hard_negative_reason, label_noisy | meta | For analysis only. **Exclude them from training.** |
+| On a call, caller unknown, call length | About 1 in 4 APP scams involve a live call; active-call detection raised in-progress APP detection by 120% in UK bank trials (LexisNexis). Telco "scam signal" from live calls (FICO + JT). | A call with an unknown number is a pressure sign. A video call of 60 minutes or more with an unknown number is the digital-arrest pattern (severe). |
+| Hesitation, segmented typing, time on the payment, app switching | Coaching shows up as segmented typing, dead time and hesitation (BioCatch, Transmit Security, Ping Identity). Manipulated users type at unusual speeds and hesitate more (ITM Conf. 2026). | Pressure signs. |
+| Screen sharing, remote-access app installed this week | Remote-access tools and screen overlays are coercion signs (LexisNexis ThreatMetrix, industry analyses). | Severe: always paused. |
+| New payee, amount far above usual | Coached victims send money to a new payee (Mastercard/NuData). Manipulated payments look legitimate from the transaction side (BioCatch, OneSpan). | Context only: counted only when a pressure sign is also present. |
+| Savings or FD broken this week, repeated payments | Digital arrest victims are pushed to liquidate savings over repeated transfers (I4C/MHA case reporting). | Pressure sign; splitting and escalation raise the decision to at least WARN. |
+| Answers to the pause questions | Victims are coached to lie when the bank intervenes (scam-warning practice). Only a minority admit someone is guiding them. | Answers can raise the risk, never lower it. Contradictions between answers and signals raise it. |
+| Scam mix, ages, amounts | India: digital arrest cases rose to 1,23,672 in 2024 (₹1,918 cr) and fell to 17,264 in 2025 (I4C via ThePrint). Seniors are prime targets. Investment scams lead losses (UK Finance; I4C). | Shapes the demo scenarios. |
 
-## Baseline results (70/30 split; see `baseline_results.txt`)
+## Limitations
 
-| Model | TP | TN | FP | FN | Precision | Recall | AUC | False alarms on hard negatives |
-|---|---|---|---|---|---|---|---|---|
-| Rule: new payee + amount ≥5× average | 526 | 4572 | 658 | 244 | 0.44 | 0.68 | n/a | **47%** |
-| Rule: new payee + call from an unknown number | 284 | 5181 | 49 | 486 | 0.85 | 0.37 | n/a | 3% |
-| Logistic Regression | 693 | 4883 | 347 | 77 | 0.67 | 0.90 | 0.954 | 21% |
-| Random Forest | 679 | 5075 | 155 | 91 | 0.81 | 0.88 | 0.960 | 11% |
-
-**Points for the pitch:**
-- An amount and new-payee rule would interrupt almost half of genuine urgent payments. Combining call, behaviour and payee signals cuts that to about 11% and still catches 88% of coercion cases.
-- Call-based scams (digital arrest, KYC impersonation, courier, voice clone) are caught more than 95% of the time. **Investment (about 90%) and romance (about 80%) scams are harder** because the victim is willing and calm. The payee mule score and the pause questions matter most there.
-
-## Limitations (say these openly to the jury)
-1. The distributions are assumptions drawn from published reports, not fitted to real Indian UPI logs. Results show feasibility, not real-world accuracy.
-2. Not every phone can read call state or behavioural telemetry, and some apps restrict it. A real SDK needs user consent under the DPDP Act, 2023.
-3. Each row is a single payment, so the multi-day buildup of investment and romance scams is only approximated through the 24h velocity features.
-4. Next step: calibrate against bank or NPCI data through the RBIH sandbox, and join `payee_*` columns with the mule-score model trained on the RBIH dataset.
-
-## Regenerate
-```
-python generate_coercion_dataset.py --n 20000 --coerced-rate 0.12 --seed 42
-python evaluate_baseline.py safepay_coercion_synthetic.csv
-```
+1. Synthetic data: results show feasibility, not real-world accuracy.
+2. Mule scores are looked up from `mule_v4.csv`, not recomputed; the receiver reasons are approximate.
+3. The fraud model sees only the payment and the account's own history. Call, screen-sharing and
+   other device signals are **simulated** in this prototype; a real SDK needs consent under the
+   DPDP Act, 2023.
+4. The fraud model treats late-night payments as riskier, so demo results depend on the time of day.
 
 ## Sources
 - LexisNexis Risk Solutions: active call detection and APP fraud (via The Scotsman); ThreatMetrix scam signals
@@ -91,4 +90,3 @@ python evaluate_baseline.py safepay_coercion_synthetic.csv
 - Yuvaraja P. & Sathyanarayanan R., "Social Engineering Detection Using Behavioral Data and Form-Usage Patterns," ITM Web of Conferences, 2026, doi:10.1051/itmconf/20268502001
 - Mastercard (NuData): behavioural biometrics against coached social-engineering scams
 - I4C/MHA digital arrest statistics (ThePrint, 2026); UK Finance Annual Fraud Reports 2024–2026
-- Lopez-Rojas, Elmir & Axelsson, "PaySim: A financial mobile money simulator for fraud detection," EMSS 2016

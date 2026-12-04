@@ -1,7 +1,7 @@
 """SQLite schema and helpers.
 
-All data in this database is fictional demo data or pseudonymised RBIH-derived
-payee histories. It never holds UPI PINs, OTPs, passwords, raw call audio, screen
+All data in this database is fictional demo data. Demo payees are made-up UPI IDs
+linked to FIH26 synthetic demo accounts (scores only). It never holds UPI PINs, OTPs, passwords, raw call audio, screen
 content or contact lists. Only derived indicators are stored.
 """
 from __future__ import annotations
@@ -28,31 +28,20 @@ CREATE TABLE IF NOT EXISTS users (
     usual_active_hours      TEXT NOT NULL       -- JSON list of hours, derived at seed time
 );
 
--- Payees. history_available = 1 when payee_transactions rows exist for the payee.
+-- Payees. history_available = 1 when the UPI ID is linked to a scored FIH26 demo account.
 CREATE TABLE IF NOT EXISTS payees (
     vpa                     TEXT PRIMARY KEY,
     display_name            TEXT NOT NULL,
     payee_type              TEXT NOT NULL CHECK (payee_type IN ('P2P','P2M')),
-    vpa_age_days            INTEGER NOT NULL,
+    vpa_age_days            INTEGER,            -- NULL when unknown (score-only accounts)
     prior_complaints        INTEGER NOT NULL DEFAULT 0,
     history_available       INTEGER NOT NULL CHECK (history_available IN (0,1)),
-    history_source          TEXT NOT NULL,      -- 'rbih_derived' | 'synthetic_demo' | 'none'
-    demo_role               TEXT                -- e.g. 'mule_high_a'; provenance in data/demo/*.json
+    history_source          TEXT NOT NULL,      -- 'fih26_demo' | 'fih26_score_only' | 'none'
+    demo_role               TEXT,               -- e.g. 'mule_high_a' (data/fih26/payee_directory.csv)
+    account_id              TEXT,               -- FIH26 demo account behind this made-up UPI ID
+    mule_score              REAL,               -- mule model score for that account (mule_v4.csv)
+    mule_reasons_json       TEXT                -- approximate reason features, or NULL (score only)
 );
-
--- Payee transaction history, used to compute the 9 mule features.
--- Columns mirror RBIH: txn_type D/C, negative amount = reversal, channel code (UPC/UPD = UPI).
-CREATE TABLE IF NOT EXISTS payee_transactions (
-    id                      INTEGER PRIMARY KEY,
-    payee_vpa               TEXT NOT NULL REFERENCES payees(vpa) ON DELETE CASCADE,
-    ts                      TEXT NOT NULL,
-    txn_type                TEXT NOT NULL CHECK (txn_type IN ('D','C')),
-    amount                  REAL NOT NULL,
-    counterparty_id         TEXT NOT NULL,
-    channel                 TEXT NOT NULL,
-    mcc_code                INTEGER
-);
-CREATE INDEX IF NOT EXISTS ix_payee_txn ON payee_transactions(payee_vpa);
 
 -- The payer's own past payments (profiling, splitting detection, history view).
 CREATE TABLE IF NOT EXISTS user_transactions (
@@ -118,7 +107,9 @@ CREATE TABLE IF NOT EXISTS risk_assessments (
     language                TEXT NOT NULL,
     latency_ms              REAL NOT NULL,
     scenario_id             INTEGER,
-    outcome                 TEXT                -- 'proceeded' | 'cancelled' (simulated)
+    outcome                 TEXT,               -- 'proceeded' | 'cancelled' (simulated)
+    pre_assessment_id       INTEGER,            -- post_pause rows: the first-pass assessment they follow
+    final_decision          TEXT                -- decision after both passes (the higher of the two)
 );
 
 -- Rescue feedback loop. Stored for human review only; nothing is auto-retrained from it.
@@ -181,6 +172,22 @@ def session(db_path: Path | str | None = None):
 
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+
+
+# Columns added after the first release. Existing databases are upgraded in place (no data lost).
+MIGRATIONS = {"risk_assessments": [("pre_assessment_id", "INTEGER"), ("final_decision", "TEXT")],
+              "payees": [("account_id", "TEXT"), ("mule_score", "REAL"), ("mule_reasons_json", "TEXT")]}
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    for table, cols in MIGRATIONS.items():
+        have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        if not have:
+            continue            # table not created yet: the schema already includes the columns
+        for name, typ in cols:
+            if name not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {typ}")
+    conn.commit()
 
 
 def rows_to_dicts(rows) -> list[dict]:

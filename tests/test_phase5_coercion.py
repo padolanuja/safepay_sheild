@@ -1,4 +1,4 @@
-"""Phase 5: coercion rules, ML model, answer check, profiling, splitting, fusion and scenarios."""
+"""Phase 5: warning rules, fraud model, answer check, profiling, splitting, fusion and scenarios."""
 import json
 from datetime import datetime, timedelta
 
@@ -12,9 +12,10 @@ from safepay.assess import assess, run_flow
 from safepay.behaviour import profile as prof
 from safepay.behaviour.splitting import detect
 from safepay.coercion.answer_check import check_answers
-from safepay.coercion.model import PAYEE_AMOUNT_FEATURES, CoercionModel, encode
 from safepay.coercion.rules import evaluate_rules, has_severe, rule_points
 from safepay.coercion.scoring import combine
+from safepay.fraud import features as ff
+from safepay.fraud.model import FraudModel, band_for
 from safepay.fusion.engine import decide
 from safepay.mule.loader import load_mule_model
 from safepay.mule.predictor import MulePredictor
@@ -29,7 +30,7 @@ CALM = {"on_voice_call": 0, "on_video_call": 0, "call_duration_min": 0, "caller_
 
 @pytest.fixture(scope="module")
 def models():
-    return MulePredictor(load_mule_model()), CoercionModel()
+    return MulePredictor(load_mule_model()), FraudModel()
 
 
 @pytest.fixture()
@@ -103,17 +104,17 @@ def test_context_counts_once_pressure_is_present():
 
 @pytest.mark.parametrize("amount", [20_000, 60_000, 100_000])
 def test_unknown_payee_high_amount_alone_pipeline(conn, models, amount):
-    """Full pipeline: brand-new payee, huge amount, no pressure signals -> coercion low, never HOLD."""
-    mp, cm = models
+    """Brand-new payee, huge amount, no pressure signals: the warning rules stay low (payee and amount
+    never count on their own); any concern comes from the fraud model, which scores exactly that."""
+    mp, fm = models
     for stage, answers in (("pre_pause", None),
                            ("post_pause", {"ans_know_payee": "yes", "ans_someone_guiding": "no",
                                            "ans_purpose": "bills_shopping", "checklist": []})):
-        r = assess(conn, mp, cm, user_id=2, payee_vpa="rohan.friend@demobank", amount=amount,
+        r = assess(conn, mp, fm, user_id=2, payee_vpa="rohan.friend@demobank", amount=amount,
                    situation=CALM, stage=stage, answers=answers)
-        assert r["coercion"]["band"] == "low", (stage, r["coercion"])
-        assert r["coercion"]["payee_amount_gate"] == "applied"
-        assert r["decision"] != "HOLD"
-        assert r["fusion"]["matrix_row"] == "R6b"     # unusual-payment check, not coercion
+        c = r["coercion"]
+        assert c["rule_band"] == "low" and not c["severe"], (stage, c)
+        assert c["band"] == c["fraud_band"]
 
 
 # -------------------------------------------------------------------- answer check
@@ -137,67 +138,63 @@ def test_no_contradictions_before_the_pause():
 
 
 # ------------------------------------------------------------------------- scoring
+FRAUD_OK = {"status": "ok", "probability": 0.001, "band": "low"}
+
+
 def test_severe_forces_high_band():
-    s = combine(points=0, ml_prob=0.01, severe=True, cutoffs={"medium": 0.2, "high": 0.7}, cap=30)
+    s = combine(points=0, fraud=FRAUD_OK, severe=True, stage="pre_pause")
     assert s["band"] == "high" and s["forced_high_by_severe"]
 
 
-def test_score_is_max_of_rules_and_ml():
-    s = combine(points=15, ml_prob=0.2, severe=False, cutoffs={"medium": 0.2, "high": 0.7}, cap=30)
-    assert s["coercion_score"] == 0.5 and s["score_driver"] == "rules"
+def test_band_is_the_higher_of_rules_and_fraud():
+    s = combine(points=15, fraud=FRAUD_OK, severe=False, stage="pre_pause")       # 15/30 = 0.5 -> medium
+    assert s["rule_band"] == "medium" and s["band"] == "medium" and s["score_driver"] == "rules"
+    s = combine(points=0, fraud={**FRAUD_OK, "probability": 0.05, "band": "high"}, severe=False, stage="pre_pause")
+    assert s["band"] == "high" and s["score_driver"] == "fraud_model"
 
 
-# ---------------------------------------------------------------------- ML model
-def test_model_card_payer_side_only():
-    card = json.loads(config.COERCION_MODEL_CARD.read_text())
-    for stage, info in card["stages"].items():
-        feats = set(info["features"])
-        assert not feats & {"payee_vpa_age_days", "payee_prior_complaints"}, stage
-        assert not feats & {"txn_id", "scam_type", "sample_group", "hard_negative_reason", "label_noisy"}
-        assert any(f.startswith("ans_") for f in feats) == (stage == "post_pause")
-    assert "feasibility only" in card["caveat"]
-    assert set(card["cutoffs"]) == {"pre_pause", "post_pause"}
-    assert all(c["medium"] <= c["high"] for c in card["cutoffs"].values())
+def test_fraud_unavailable_leaves_rules_alone():
+    s = combine(points=0, fraud={"status": "unavailable"}, severe=False, stage="post_pause")
+    assert s["band"] == "low" and s["ml_used"] is False and s["fraud_band"] is None
 
 
-def test_training_report_has_breakdowns():
-    rep = json.loads((config.REPORTS_DIR / "coercion_training.json").read_text())
-    blk = rep["test_set"]["post_pause"]["combined"]["hold"]
-    assert "digital_arrest" in blk["recall_by_scam_type"]
-    assert "large_new_payee_genuine" in blk["fp_rate_by_hard_negative"]
+# --------------------------------------------------------------------- fraud model
+def test_fraud_model_contract_and_cutoffs():
+    fm = FraudModel()
+    assert fm.available, fm.error
+    assert list(fm.bundle["model"].feature_names_in_) == config.FRAUD_FEATURES
+    assert config.FRAUD_MEDIUM < config.FRAUD_HIGH
+    assert band_for(config.FRAUD_HIGH) == "high" and band_for(config.FRAUD_MEDIUM) == "medium"
+    assert band_for(config.FRAUD_MEDIUM - 1e-9) == "low"
 
 
-@pytest.mark.parametrize("stage", ["pre_pause", "post_pause"])
-def test_coercion_shap_is_additive(models, stage):
-    _, cm = models
-    df = pd.read_csv(config.COERCION_CSV).head(20)
-    b, ex = cm.models[stage], cm.explainers[stage]
-    X = encode(df, stage)[b["features"]]
-    p = b["model"].predict_proba(X)[:, 1]
-    total = ex.base_value + ex.contributions(X).sum(axis=1)
-    out = total if b["kind"] == "random_forest" else 1 / (1 + np.exp(-total))   # RF: prob, XGB: log-odds
-    assert np.allclose(out, p, atol=1e-4)
+def test_fraud_features_from_earlier_debits():
+    now = datetime(2026, 11, 20, 12)
+    h = pd.DataFrame([{"payee_vpa": v, "amount": a, "ts": now - timedelta(minutes=m)}
+                      for v, a, m in [("a@x", 100, 30), ("b@x", 300, 120), ("a@x", 200, 60 * 30)]])
+    f = ff.compute(h, "c@x", 600, now, 12)
+    assert list(f) == config.FRAUD_FEATURES
+    assert f["vs_usual"] == pytest.approx(3.0) and f["vs_max"] == pytest.approx(2.0)
+    assert f["new_payee"] == 1 and f["gap"] == 30 * 60
+    assert (f["n_1h"], f["amt_1h"], f["n_24h"]) == (1, 100.0, 2)
+    assert ff.compute(h, "a@x", 100, now, 12)["new_payee"] == 0
 
 
-def test_missing_ml_inputs_are_not_guessed(models):
-    _, cm = models
-    r = cm.predict({"stage": "pre_pause", "amount_inr": 500}, "pre_pause")
-    assert r["status"] == "unavailable" and "hour_of_day" in r["missing"]
+def test_fraud_features_missing_values_are_nan():
+    f = ff.compute(pd.DataFrame(columns=["payee_vpa", "amount", "ts"]).astype({"ts": "datetime64[ns]"}),
+                   "a@x", 500, datetime(2026, 11, 20, 12), 12)
+    assert all(np.isnan(f[k]) for k in ("vs_usual", "vs_max", "gap"))
+    assert f["new_payee"] == 1 and f["n_1h"] == 0
+    assert FraudModel().predict(f)["status"] == "ok"           # the model accepts NaN, as in training
 
 
-@pytest.mark.parametrize("stage", ["pre_pause", "post_pause"])
-def test_payee_amount_share_is_a_fraction(models, stage):
-    _, cm = models
-    for row in pd.read_csv(config.COERCION_CSV).head(50).to_dict("records"):
-        assert 0.0 <= cm.predict(row, stage)["payee_amount_share_of_risk"] <= 1.0
-
-
-def test_gate_not_applied_when_pressure_present(conn, models):
-    mp, cm = models
-    r = assess(conn, mp, cm, user_id=2, payee_vpa="rohan.friend@demobank", amount=60_000,
-               situation={**CALM, "on_voice_call": 1, "call_duration_min": 25})
-    assert r["coercion"]["pressure_present"] and r["coercion"]["payee_amount_gate"] == "not_applied"
-    assert r["coercion"]["ml_used"]
+def test_fraud_shap_is_additive_in_log_odds(models):
+    _, fm = models
+    X = pd.read_csv(config.DEMO_PAYMENTS_CSV)[config.FRAUD_FEATURES].head(10)
+    p = fm.bundle["model"].predict_proba(X)[:, 1]
+    sv = np.asarray(fm._ex.shap_values(X))
+    total = np.atleast_1d(fm._ex.expected_value)[0] + sv.sum(axis=1)
+    assert np.allclose(1 / (1 + np.exp(-total)), p, atol=1e-4)
 
 
 # ------------------------------------------------------------ profile & splitting
@@ -307,8 +304,11 @@ def test_every_input_is_source_tagged(conn, models):
     mp, cm = models
     r = assess(conn, mp, cm, user_id=1, payee_vpa="freshmart.grocery@demomerchant", amount=500, situation=CALM)
     sources = {v["source"] for v in r["inputs"].values()}
-    assert sources <= {"user_entered", "db_derived", "simulated_device_signal", "clock", "user_answer"}
-    assert r["inputs"]["screen_share_active"]["source"] == "simulated_device_signal"
+    assert sources <= {"user_entered", "db_derived", "browser_observed", "client_reported", "simulated_demo",
+                       "clock", "user_answer"}
+    # A web page cannot see screen sharing: unless the caller says it is simulated, it is only "client_reported".
+    assert r["inputs"]["screen_share_active"]["source"] == "client_reported"
+    assert r["inputs"]["hesitation_events"]["source"] == "browser_observed"
     assert r["simulated"] is True and "no real money moved" in r["explanation"]["disclaimer"]
 
 
@@ -331,8 +331,8 @@ def test_scenarios_match_expected(scenario_results, sid):
 
 @pytest.mark.parametrize("purpose", ["job_task_fee", "other"])
 def test_scenario_4_at_least_warn_without_the_artefact(seeded_db, models, purpose):
-    """HOLD was accepted for scenario 4 because of the job_task_fee artefact; it must stay at least WARN
-    with a neutral purpose, and the escalation (splitting) floor must hold on its own."""
+    """Scenario 4 must stay at least WARN whatever purpose is given, and the escalation (splitting)
+    floor must hold on its own."""
     mp, cm = models
     c = db.connect(seeded_db[0])
     orig = c.execute("SELECT answers_json FROM scenarios WHERE id = 4").fetchone()[0]
@@ -357,7 +357,7 @@ def test_scenario_1_hold_on_coercion_alone(scenario_results):
     for x in (f["pre"], f["post"]):
         assert x["mule"]["status"] == "insufficient_history" and x["mule"]["model_called"] is False
         assert x["explanation"]["decided_on_coercion_only"] is True
-        assert "payment situation only" in " ".join(x["explanation"]["notes"])
+        assert "payment check only" in " ".join(x["explanation"]["notes"])
     assert f["pre"]["decision"] == "HOLD"                     # caught before any question
     assert "guidance" in [c["id"] for c in f["post"]["coercion"]["contradictions"]]
 

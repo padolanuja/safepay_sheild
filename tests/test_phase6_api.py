@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from safepay.coercion.model import CoercionModel
+from safepay.fraud.model import FraudModel
 
 CALM = {"on_voice_call": 0, "on_video_call": 0, "call_duration_min": 0, "caller_in_contacts": 0,
         "caller_is_international": 0, "screen_share_active": 0, "remote_access_app_installed_7d": 0,
@@ -83,13 +83,11 @@ def test_assess_post_pause_with_answers(api):
     assert j["pre_decision"] == pre["decision"] and j["final_decision"] == j["decision"]
 
 
-def test_assess_503_when_coercion_model_missing(api):
+def test_assess_503_when_fraud_model_missing(api, tmp_path):
     c, path = api
     from app import create_app
     app = create_app(db_path=path)
-    broken = CoercionModel.__new__(CoercionModel)
-    broken.models, broken.explainers, broken.error = {}, {}, "coercion model not available: test"
-    app.config["COERCION_MODEL"] = broken
+    app.config["FRAUD_MODEL"] = FraudModel(tmp_path / "missing.joblib")
     r = app.test_client().post("/api/assess", json={"user_id": 4, "payee_vpa": GROCERY, "amount": 640,
                                                     "situation": CALM})
     assert r.status_code == 503 and "not available" in r.get_json()["message"]
@@ -102,7 +100,7 @@ def test_coercion_assess_returns_coercion_only_and_saves_nothing(api):
     j = c.post("/api/coercion/assess", json={"user_id": 2, "payee_vpa": "rohan.friend@demobank",
                                              "amount": 60_000, "situation": CALM}).get_json()
     assert set(j) >= {"coercion", "behaviour", "inputs"} and "decision" not in j
-    assert j["coercion"]["band"] == "low"
+    assert j["coercion"]["rule_band"] == "low" and j["coercion"]["band"] == j["coercion"]["fraud_band"]
     assert sqlite3.connect(path).execute("SELECT COUNT(*) FROM risk_assessments").fetchone()[0] == before
 
 
@@ -217,8 +215,10 @@ def test_scenarios_list_and_run(api):
 def test_metrics_reads_reports_only(api):
     c, _ = api
     j = c.get("/api/metrics").get_json()
-    assert "feasibility only" in j["banner"]
-    assert j["reports"]["mule_rbih"]["caveat"].startswith("may be optimistic")
-    for key in ("system_evaluation", "scenarios", "coercion_training"):
-        rep = j["reports"][key]
-        assert rep.get("status") == "not_generated" or "generated_at" in rep or "test_set" in rep
+    assert "feasibility only" in j["banner"] and "FIH26" in j["banner"]
+    rep = j["report"]
+    assert "FIH26" in rep["source"] and "D5 Lite" in rep["source"]
+    got = {(m, r["id"]): (r["average_precision"], r["random"]) for m, rows in rep["models"].items() for r in rows}
+    assert got == {("mule", "cv"): (0.117, 0.0066), ("mule", "later_newly_flagged"): (0.179, 0.0028),
+                   ("mule", "before_flagging_only"): (0.015, 0.0013), ("fraud", "later_sampled"): (0.016, 0.00023)}
+    assert "RBIH" not in json.dumps(j) and "coercion" not in json.dumps(j).lower()

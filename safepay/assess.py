@@ -2,7 +2,7 @@
 
     context (every input tagged with its source)
       -> Module A: mule risk (receiver side)
-      -> Module B: coercion rules + ML model + answer check (payer side)
+      -> Module B: payment check = warning rules + fraud model + answer check
       -> behaviour profile + splitting detection
       -> fusion engine (documented decision matrix)
       -> explanation (ranked factors from rules, SHAP and behaviour; plain-language reason)
@@ -24,10 +24,11 @@ from safepay import db
 from safepay.behaviour import profile as prof
 from safepay.behaviour.splitting import detect as detect_splitting
 from safepay.coercion.answer_check import check_answers
-from safepay.coercion.model import CATEGORIES
-from safepay.coercion.rules import CHECKLIST_ITEMS, evaluate_rules, has_severe, rule_points
+from safepay.coercion.rules import CATEGORIES, CHECKLIST_ITEMS, evaluate_rules, has_severe, rule_points
 from safepay.coercion.scoring import combine
+from safepay.fraud import features as fraud_features
 from safepay.fusion.engine import LEVEL, ORDER, decide
+from safepay.ui_summary import build_ui
 from safepay.validation import (ValidationError, validate_amount, validate_bool, validate_enum,
                                 validate_vpa)
 
@@ -36,6 +37,38 @@ SITUATION_BOOL = ["on_voice_call", "on_video_call", "caller_in_contacts", "calle
                   "fd_or_loan_liquidated_7d", "payee_in_contacts"]
 SITUATION_NUM = {"call_duration_min": (0, 900), "session_duration_sec": (1, 3600), "hesitation_events": (0, 50),
                  "app_switches": (0, 50)}
+
+# Where each situation input comes from. A browser can measure only the first group; the second group
+# (calls, screen sharing, remote-access apps, savings, stop-start typing) cannot be seen by a web page, so
+# those values are tagged "simulated_demo" when the caller lists them in demo_signals, and
+# "client_reported" otherwise (an SDK or other client vouches for them).
+BROWSER_OBSERVED = {"session_duration_sec", "hesitation_events", "app_switches", "vpa_pasted"}
+SITUATION_KEYS = set(SITUATION_BOOL) | set(SITUATION_NUM)
+
+
+def validate_demo_signals(v) -> frozenset:
+    if v is None:
+        return frozenset()
+    allowed = SITUATION_KEYS | {"hour_of_day"}       # a scripted hour is a simulated signal too
+    if not isinstance(v, list) or any(not isinstance(k, str) or k not in allowed for k in v):
+        raise ValidationError(f"demo_signals must be a list of situation field names from {sorted(allowed)}")
+    return frozenset(v)
+
+
+def simulated_signal_keys(situation: dict) -> list[str]:
+    """For a scripted demo scenario: every non-zero situation value (plus the scripted hour). None of it
+    was measured by a browser, so the whole scenario's signals are labelled simulated."""
+    keys = {k for k, v in situation.items() if k in SITUATION_KEYS and v not in (0, 0.0, None, False)}
+    if situation.get("hour_of_day") is not None:
+        keys.add("hour_of_day")
+    return sorted(keys)
+
+
+def _situation_source(key: str, demo: frozenset) -> str:
+    if key in demo:
+        return "simulated_demo"
+    return "browser_observed" if key in BROWSER_OBSERVED else "client_reported"
+
 
 REASONS = {
     "R1": "Serious warning signs: {severe}. For your safety this payment is on a simulated hold.",
@@ -61,34 +94,24 @@ class NotFound(LookupError):
 
 
 class ModelUnavailable(RuntimeError):
-    """The coercion model or its validated cut-offs are missing: refuse to score (API -> 503)."""
+    """The fraud model is missing or invalid: refuse to score (API -> 503)."""
 
 
-def score_coercion(ctx: dict, ml: dict, card: dict, stage: str) -> dict:
-    """Module B for one payment: answer check, rules, ML pressure gate and combined band.
+def score_coercion(ctx: dict, fraud: dict, stage: str) -> dict:
+    """Module B for one payment: answer check, warning rules and the fraud model, combined.
 
-    `ml` is CoercionModel.predict() output (or the same fields from predict_batch).
-    Shared by assess() and scripts/evaluate_system.py, so both use identical logic.
+    `fraud` is FraudModel.predict() output. The key name "coercion" is kept in results and the
+    database for compatibility; it now holds the payment check (rules + fraud model).
     """
     contradictions = check_answers(ctx)
     ctx = {**ctx, "contradictions": contradictions}
     indicators = evaluate_rules(ctx)
     points, severe = rule_points(indicators), has_severe(indicators)
-    cut, cap = card["cutoffs"][stage], card["rule_score_cap"][stage]
-    # Pressure gate for the ML model (mirrors the rules' gate): with no pressure indicator,
-    # if most of the model's risk-raising evidence is the payee and the amount, the model's
-    # concern is not counted. An unknown payee or a high amount can never establish coercion
-    # on its own; the fusion engine's R6b may still ask the user to verify a large first payment.
+    score = combine(points, fraud, severe, stage)
     pressure = any(i["kind"] == "pressure" and i["counted"] for i in indicators)
-    ml_in, gate = None, "not_applied"
-    if ml.get("status") == "ok":
-        ml_in = ml["ml_probability"]
-        if not pressure and ml["payee_amount_share_of_risk"] >= config.PAYEE_AMOUNT_ONLY_SHARE:
-            ml_in, gate = None, "applied"
-    score = combine(points, ml_in, severe, cut, cap)
     return {**score, "severe": severe, "indicators": indicators, "contradictions": contradictions,
-            "strong_contradiction": any(c["strength"] == "strong" for c in contradictions), "ml": ml,
-            "pressure_present": pressure, "payee_amount_gate": gate}
+            "strong_contradiction": any(c["strength"] == "strong" for c in contradictions), "ml": fraud,
+            "pressure_present": pressure}
 
 
 # --------------------------------------------------------------------- validation
@@ -144,14 +167,16 @@ def _planned_match(conn, user_id, vpa, amount, day) -> dict | None:
 
 
 # --------------------------------------------------------------------- assessment
-def assess(conn, mule_predictor, coercion_model, *, user_id, payee_vpa, amount, situation,
-           stage="pre_pause", answers=None, now: datetime | None = None, payee_type=None) -> dict:
+def assess(conn, mule_predictor, fraud_model, *, user_id, payee_vpa, amount, situation,
+           stage="pre_pause", answers=None, now: datetime | None = None, payee_type=None,
+           demo_signals=None) -> dict:
     t0 = time.perf_counter()
     now = now or datetime.now().replace(microsecond=0)
     vpa = validate_vpa(payee_vpa)
     amount = validate_amount(amount)
     validate_enum("stage", stage, ("pre_pause", "post_pause"))
     sit = validate_situation(situation)
+    demo = validate_demo_signals(demo_signals)
     ans = validate_answers(answers) if stage == "post_pause" else None
 
     user = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
@@ -186,25 +211,29 @@ def assess(conn, mule_predictor, coercion_model, *, user_id, payee_vpa, amount, 
     for k, v in vel.items():
         ctx[k] = _tag(src, k, v, "db_derived")
     ctx["hour_of_day"] = _tag(src, "hour_of_day", hour,
-                              "simulated_device_signal" if "hour_of_day" in sit else "clock")
+                              "simulated_demo" if "hour_of_day" in demo
+                              else "browser_observed" if "hour_of_day" in sit else "clock")
     for k in SITUATION_BOOL + list(SITUATION_NUM):
-        ctx[k] = _tag(src, k, sit[k], "simulated_device_signal")
+        ctx[k] = _tag(src, k, sit[k], _situation_source(k, demo))
     if ans:
         for k, v in ans.items():
             ctx[k] = _tag(src, k, v, "user_answer")
 
-    # ---- Module B: coercion
-    if not coercion_model.available:
-        raise ModelUnavailable(coercion_model.error or "coercion model unavailable")
-    ml = coercion_model.predict(ctx, stage)
-    coercion = score_coercion(ctx, ml, coercion_model.card, stage)
+    # ---- Module B: payment check (warning rules + fraud model)
+    if not fraud_model.available:
+        raise ModelUnavailable(fraud_model.error or "fraud model unavailable")
+    ffeat = fraud_features.compute(fraud_features.earlier_debits(conn, user_id, now), vpa, amount, now, hour)
+    for k, v in ffeat.items():
+        source = {"amount": "user_entered", "hr": src["hour_of_day"]["source"]}.get(k, "db_derived")
+        _tag(src, f"fraud.{k}", None if v != v else v, source)          # NaN -> null in JSON
+    fraud = fraud_model.predict(ffeat)
+    coercion = score_coercion(ctx, fraud, stage)
     cap = coercion["rule_score_cap"]
 
     # ---- Module A: mule
     mule = mule_predictor.predict_for_payee(conn, vpa) if payee else {
-        "vpa": vpa, "status": "insufficient_history", "model_called": False, "transactions": 0,
-        "min_history": config.MULE_MIN_HISTORY_TXNS, "reason_key": "mule.insufficient_history",
-        "reason": "This UPI ID has no transaction history with us. The decision rests on the payment situation only."}
+        "vpa": vpa, "status": "insufficient_history", "model_called": False, "reason_key": "mule.insufficient_history",
+        "reason": "This UPI ID has no history with us. The decision rests on the payment check only."}
 
     # ---- behaviour
     new_payees = {v for v in hist.payee_vpa.unique() if prof.payee_is_new(hist, v, now)}
@@ -224,7 +253,7 @@ def assess(conn, mule_predictor, coercion_model, *, user_id, payee_vpa, amount, 
     fusion = decide(mule, coercion, split, trust, unusual, stage)
     explanation = explain(fusion, mule, coercion, split, devs, trust, cap)
 
-    return {
+    result = {
         "simulated": True,
         "stage": stage,
         "decision": fusion["decision"],
@@ -245,33 +274,35 @@ def assess(conn, mule_predictor, coercion_model, *, user_id, payee_vpa, amount, 
         "amount": amount,
         "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
     }
+    result["ui"] = build_ui(result)
+    return result
 
 
-def _scaled(factors, score):
-    """SHAP units differ (probability for RF, log-odds for XGBoost). Put them on one scale:
-    the factor's share of its model's risk-raising evidence x that model's score."""
-    total = sum(f["contribution"] for f in factors if f["contribution"] > 0)
-    return [(f, round(score * f["contribution"] / total, 4) if total else 0.0) for f in factors]
+FRAUD_FEATURE_TEXT = {
+    "amount": "Amount", "hr": "Time of day", "vs_usual": "Amount compared with the usual payment",
+    "vs_max": "Amount compared with the largest earlier payment", "new_payee": "First payment to this payee",
+    "gap": "Time since the previous payment", "n_1h": "Payments in the past hour",
+    "amt_1h": "Amount paid in the past hour", "n_24h": "Payments in the past 24 hours",
+}
 
 
 def explain(fusion, mule, coercion, split, devs, trust, cap) -> dict:
-    # impact = share of the coercion/mule score this factor accounts for (common 0-1 scale)
+    # impact: rules = share of the rule-score cap; fraud factors = SHAP (log-odds), ordered only.
     factors = []
     for i in coercion["indicators"]:
         if i["counted"]:
             factors.append({"source": "rule", "id": i["id"], "text": i["evidence"], "severity": i["severity"],
                             "impact": round(min(1.0, i["weight"] / cap), 4), "text_key": i["text_key"]})
-    ml = coercion["ml"]
-    if ml["status"] == "ok" and coercion["ml_used"]:
-        for f, imp in _scaled(ml["risk_raising_factors"], ml["ml_probability"]):
-            factors.append({"source": "model_prediction:coercion", "id": f["feature"], "text": f["text"],
-                            "value": f["value"], "impact": imp, "shap_value": f["contribution"],
-                            "text_key": f["text_key"]})
+    fr = coercion["ml"]
+    if fr.get("status") == "ok" and fr["band"] != "low":
+        for f in fr["risk_raising_factors"][:5]:
+            factors.append({"source": "model_prediction:fraud", "id": f["feature"],
+                            "text": f"{FRAUD_FEATURE_TEXT[f['feature']]} raises the risk", "value": f["value"],
+                            "impact": None, "shap_value": f["contribution"], "text_key": f"feat.fraud.{f['feature']}"})
     if mule.get("status") == "ok" and mule.get("band") != "low":
-        for f, imp in _scaled(mule["risk_raising_factors"], mule["mule_probability"]):
-            factors.append({"source": "model_prediction:mule", "id": f["feature"], "text": f["text"],
-                            "value": f["value"], "impact": imp, "shap_value": f["contribution"],
-                            "text_key": f["text_key"]})
+        for rid in mule.get("reason_ids") or []:
+            factors.append({"source": "model_score:mule", "id": rid, "text": rid.replace("_", " "),
+                            "impact": None, "text_key": f"recv.reason.{rid}", "approximate": True})
     for p in split["patterns"]:
         factors.append({"source": "rule:splitting", "id": p["id"], "text": p["text"], "impact": None,
                         "text_key": f"split.{p['id']}"})
@@ -280,9 +311,6 @@ def explain(fusion, mule, coercion, split, devs, trust, cap) -> dict:
     severe_text = "; ".join(i["evidence"] for i in coercion["indicators"] if i["severity"] == "severe" and i["counted"])
     reason = REASONS[fusion["matrix_row"]].format(severe=severe_text)
     notes = []
-    if coercion.get("payee_amount_gate") == "applied":
-        notes.append("A new payee or a large amount was noted, but with no signs of pressure it is not "
-                     "treated as coercion on its own.")
     if fusion["coercion_only"]:
         notes.append(mule.get("reason") or "The payee account could not be checked.")
     if split["detected"]:
@@ -298,29 +326,31 @@ def explain(fusion, mule, coercion, split, devs, trust, cap) -> dict:
         "context": [d["text"] for d in devs],      # behaviour deviations: context, not evidence
         "contradictions": [c["gentle_message"] for c in coercion["contradictions"]],
         "decided_on_coercion_only": fusion["coercion_only"],
-        "disclaimer": "Simulated — no real money moved. Model results come from synthetic or competition "
-                      "data and show feasibility, not real-world accuracy.",
+        "disclaimer": "Simulated — no real money moved. Model results come from FIH26 synthetic data "
+                      "and show feasibility, not real-world accuracy.",
     }
 
 
-def run_flow(conn, mule_predictor, coercion_model, *, answers, **req) -> dict:
+def run_flow(conn, mule_predictor, fraud_model, *, answers, **req) -> dict:
     """Pre-pause pass, then (if not ALLOW) the post-pause pass with answers. Final = the higher."""
-    pre = assess(conn, mule_predictor, coercion_model, stage="pre_pause", **req)
+    pre = assess(conn, mule_predictor, fraud_model, stage="pre_pause", **req)
     if pre["decision"] == "ALLOW":
         return {"pre": pre, "post": None, "final_decision": "ALLOW", "asked_questions": False}
-    post = assess(conn, mule_predictor, coercion_model, stage="post_pause", answers=answers, **req)
+    post = assess(conn, mule_predictor, fraud_model, stage="post_pause", answers=answers, **req)
     final = ORDER[max(LEVEL[pre["decision"]], LEVEL[post["decision"]])]
     return {"pre": pre, "post": post, "final_decision": final, "asked_questions": True,
             "answers_raised_decision": LEVEL[post["decision"]] > LEVEL[pre["decision"]]}
 
 
-def save_assessment(conn, result: dict, scenario_id=None) -> int:
+def save_assessment(conn, result: dict, scenario_id=None, pre_assessment_id=None, final_decision=None) -> int:
     cur = conn.execute(
         "INSERT INTO risk_assessments (created_at, user_id, payee_vpa_masked, amount, stage, inputs_json, mule_json,"
-        " coercion_json, behaviour_json, decision, explanation_json, language, latency_ms, scenario_id)"
-        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        " coercion_json, behaviour_json, decision, explanation_json, language, latency_ms, scenario_id,"
+        " pre_assessment_id, final_decision)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (datetime.now().strftime("%Y-%m-%dT%H:%M:%S"), result["user_id"], result["payee"]["masked"],
          result["amount"], result["stage"], db.dumps(result["inputs"]), db.dumps(result["mule"]),
          db.dumps({k: v for k, v in result["coercion"].items()}), db.dumps(result["behaviour"]),
-         result["decision"], db.dumps(result["explanation"]), result["language"], result["latency_ms"], scenario_id))
+         result["decision"], db.dumps(result["explanation"]), result["language"], result["latency_ms"], scenario_id,
+         pre_assessment_id, final_decision or result["decision"]))
     return cur.lastrowid

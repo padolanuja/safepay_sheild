@@ -59,7 +59,7 @@
 <section class="panel" style="margin-top:18px">
   <h2 class="section"><svg class="ico"><use href="#i-layers"/></svg>Cases in the last stress test <span class="muted small" id="rowsNote"></span></h2>
   <div class="table-wrap"><table id="rowsTable"><tbody><tr><td class="empty">—</td></tr></tbody></table></div>
-  <p class="caveat">Synthetic coercion data: shows the design works, not real-world accuracy. Payee profiles are real RBIH accounts (pseudonymised).
+  <p class="caveat">Paused: the lab is being rebuilt on labelled held-out FIH26 rows (synthetic data: shows the design works, not real-world accuracy).
     For speed, the SHAP value used by the payee/amount gate is cached per row (<code>scripts/build_lab_cache.py</code>); probabilities, rules and decisions are computed on every draw.</p>
 </section>
 {% endblock %}

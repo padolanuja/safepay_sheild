@@ -3,6 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Installable app (PWA): manifest, icons and service worker. Opens full screen from the home screen. -->
+  <link rel="manifest" href="{{ url_for('static', filename='pwa/manifest.webmanifest') }}">
+  <meta name="theme-color" content="#1A5276">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="SafePay Shield">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='pwa/icon-192.png') }}">
   <title>SafePay Shield · {% block title %}{% endblock %}</title>
   <script>try{var t=localStorage.getItem("sp.theme");if(t)document.documentElement.dataset.theme=t;}catch(e){}</script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -69,6 +76,7 @@
       <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></symbol>
       <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65M22 12.65l-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></symbol>
       <symbol id="i-moonclock" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+      <symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10"/></symbol>
       <symbol id="i-split" viewBox="0 0 24 24"><path d="M16 3h5v5M8 3H3v5M12 22v-8.3a4 4 0 0 0-1.17-2.87L3 3M15 9l6-6"/></symbol>
     </defs>
   </svg>
@@ -82,7 +90,8 @@
       <nav class="tabs">
         <div class="nav-group">Operate</div>
         <a href="/" data-nav="pay"><svg class="ico"><use href="#i-send"/></svg><span data-i18n="nav.pay">Pay</span></a>
-        <a href="/lab" data-nav="lab"><svg class="ico"><use href="#i-flask"/></svg><span data-i18n="nav.lab">Blind Test Lab</span><em class="nav-new">NEW</em></a>
+        {# Blind Test Lab: hidden until it is rebuilt on labelled FIH26 rows. The page and its code stay in place (/lab). #}
+        <a href="/lab" data-nav="lab" hidden><svg class="ico"><use href="#i-flask"/></svg><span data-i18n="nav.lab">Blind Test Lab</span><em class="nav-new">NEW</em></a>
         <div class="nav-group">Monitor</div>
         <a href="/dashboard" data-nav="dashboard"><svg class="ico"><use href="#i-dashboard"/></svg><span data-i18n="nav.dashboard">Dashboard</span></a>
         <a href="/evaluation" data-nav="evaluation"><svg class="ico"><use href="#i-chart"/></svg><span data-i18n="nav.evaluation">Evaluation</span></a>
@@ -125,6 +134,7 @@
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="{{ url_for('static', filename='js/common.js') }}"></script>
+  <script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(function () {});</script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

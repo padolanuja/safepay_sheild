@@ -4,17 +4,20 @@ Run:  flask run        (after `python -m safepay.seed`)
 
 Models load once at startup. If the mule model fails validation, the app still
 starts, but the mule module reports status "unavailable" with the reason. It is
-never silently replaced.
+never silently replaced. The fraud model (payment check) works the same way.
 """
 from __future__ import annotations
+
+from pathlib import Path
 
 from flask import Flask, jsonify
 from werkzeug.exceptions import HTTPException
 
 import config
+from safepay import db
 from safepay.api import register_blueprints
 from safepay.assess import ModelUnavailable, NotFound
-from safepay.coercion.model import CoercionModel
+from safepay.fraud.model import FraudModel
 from safepay.mule.loader import MuleModelError, load_mule_model
 from safepay.mule.predictor import MulePredictor
 from safepay.validation import ValidationError
@@ -24,6 +27,9 @@ def create_app(db_path=None) -> Flask:
     app = Flask(__name__)
     app.config["DB_PATH"] = str(db_path or config.DB_PATH)
     app.json.ensure_ascii = False      # Hindi and Marathi text in responses
+    if Path(app.config["DB_PATH"]).exists():
+        with db.session(app.config["DB_PATH"]) as _c:
+            db.migrate(_c)             # add new columns to an older database
 
     # ---- models (loaded once)
     try:
@@ -33,7 +39,7 @@ def create_app(db_path=None) -> Flask:
         app.config["MULE_MODEL"] = None
         app.config["MULE_MODEL_ERROR"] = str(e)
     app.config["MULE_PREDICTOR"] = MulePredictor(app.config["MULE_MODEL"], app.config["MULE_MODEL_ERROR"])
-    app.config["COERCION_MODEL"] = CoercionModel()   # status "unavailable" if not trained/invalid
+    app.config["FRAUD_MODEL"] = FraudModel()         # status "unavailable" if missing/invalid
 
     register_blueprints(app)
 
