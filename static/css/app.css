@@ -670,3 +670,40 @@ details.table-view summary { cursor: pointer; font-size: .8rem; color: var(--acc
 details.table-view table { margin-top: 8px; }
 @media (max-width: 900px) { .cmp { grid-template-columns: minmax(130px, auto) repeat(2, minmax(0, 1fr)); } .mix { grid-template-columns: 1fr; justify-items: center; } }
 .chart-tip .sw { display: block; width: 10px; height: 10px; border-radius: 50%; }
+
+/* ---- Phone mode: a phone browser or the installed app (class set in base.html). Pay page only:
+   just the DemoPay UPI screen, full screen; payer, language and theme in a small menu.
+   Desktop browsers never get .phone-mode, so their layout is unchanged. ---- */
+.phone-menu-btn { display: none; }
+.phone-mode body[data-page="pay"] { background: var(--surface); }
+.phone-mode body[data-page="pay"] .app { display: block; min-height: 0; }
+.phone-mode body[data-page="pay"] .sidenav,
+.phone-mode body[data-page="pay"] .crumbs,
+.phone-mode body[data-page="pay"] .pay-layout > .sim,
+.phone-mode body[data-page="pay"] .pay-layout > .why,
+.phone-mode body[data-page="pay"] .phone-notch,
+.phone-mode body[data-page="pay"] .phone-status { display: none; }
+.phone-mode body[data-page="pay"] .page { max-width: none; padding: 0; }
+.phone-mode body[data-page="pay"] .pay-layout { display: block; }
+.phone-mode body[data-page="pay"] .phone-col { position: static; display: block; }
+.phone-mode body[data-page="pay"] .phone { width: 100%; max-width: none; min-height: 100vh; min-height: 100dvh; padding: 0;
+  border-radius: 0; background: var(--surface); box-shadow: none; display: flex; flex-direction: column; }
+.phone-mode body[data-page="pay"] .phone-appbar { padding: calc(env(safe-area-inset-top, 0px) + 14px) 64px 14px 16px; }
+.phone-mode body[data-page="pay"] .phone-screen { flex: 1 0 auto; min-height: 0; }
+.phone-mode body[data-page="pay"] .phone-foot { border-radius: 0; position: sticky; bottom: 0; z-index: 4;
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); }
+.phone-mode body[data-page="pay"] .call-overlay { position: fixed; inset: 0; border-radius: 0; }
+.phone-mode body[data-page="pay"] .topbar { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 11px); right: 12px; z-index: 40;
+  height: auto; padding: 0; background: none; border: 0; flex-direction: column; align-items: flex-end; gap: 8px; flex-wrap: nowrap; }
+.phone-mode body[data-page="pay"] .phone-menu-btn { display: grid; place-items: center; width: 38px; height: 38px; border: 0;
+  border-radius: 10px; background: rgba(255, 255, 255, .18); color: #fff; cursor: pointer; }
+.phone-mode body[data-page="pay"] .phone-menu-btn .ico { width: 20px; height: 20px; }
+.phone-mode body[data-page="pay"] .topbar-controls { display: none; margin: 0; flex-direction: column; align-items: stretch; gap: 10px;
+  min-width: 220px; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: 0 16px 40px -12px rgba(16, 24, 40, .35); }
+.phone-mode body[data-page="pay"] .topbar.menu-open .topbar-controls { display: flex; }
+.phone-mode body[data-page="pay"] .topbar-controls .payer { padding: 4px 6px 4px 12px; }
+.phone-mode body[data-page="pay"] .topbar-controls .payer select { flex: 1; font-size: .95rem; min-height: 36px !important; }
+.phone-mode body[data-page="pay"] .topbar-controls .lang-toggle { display: flex; }
+.phone-mode body[data-page="pay"] .topbar-controls .lang-toggle button { flex: 1; min-height: 38px; }
+.phone-mode body[data-page="pay"] .topbar-controls #themeToggle { align-self: flex-end; }

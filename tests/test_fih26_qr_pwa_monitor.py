@@ -116,3 +116,16 @@ def test_monitor_page_by_url_only(mon):
     r = mon.get("/monitor")
     assert r.status_code == 200 and "js/monitor.js" in r.get_data(as_text=True)
     assert 'href="/monitor"' not in mon.get("/").get_data(as_text=True)     # not in the nav
+
+
+# --------------------------------------------------------------------- phone mode
+def test_phone_mode_is_phone_or_installed_app_only(mon):
+    html = mon.get("/").get_data(as_text=True)
+    assert 'classList.add("phone-mode")' in html and "display-mode: standalone" in html
+    assert "Android|iPhone|iPod|Mobile" in html and 'id="phoneMenuBtn"' in html
+    assert 'id="topbarControls"' in html and 'id="userPicker"' in html      # payer + language stay, in the menu
+    css = (ROOT / "static/css/app.css").read_text(encoding="utf-8")
+    assert ".phone-menu-btn { display: none; }" in css                       # desktop: no menu button
+    rules = [ln for ln in css.splitlines() if "phone-mode" in ln and "{" in ln and not ln.startswith("/*")]
+    assert rules and all(ln.startswith('.phone-mode body[data-page="pay"]') for ln in rules)   # Pay page only
+    assert ".phone-foot" in css.split("Phone mode")[1] and "phone-foot { display: none" not in css  # label stays

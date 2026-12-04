@@ -107,6 +107,12 @@ Open the printed `https://….trycloudflare.com` address in Android Chrome, then
 screen** (or **Install app**). The address changes each time, and **anyone with it can open the
 app while the tunnel runs**: stop it with Ctrl + C afterwards.
 
+**Phone mode.** On a phone browser (Android or iPhone user agent) or in the installed app, the Pay
+page shows only the DemoPay UPI screen, full screen, with the "Simulated — no real money moved"
+label at the bottom; payer, language and theme are in the ☰ menu. The sidebar, header, phone frame,
+Signal console and Risk analysis panel are hidden there. Desktop browsers are unchanged. Add
+`?view=phone` or `?view=desktop` to force either view.
+
 ## Laptop live output
 
 Every payment checked by the server (phone or laptop) is printed in the server's terminal (payer,

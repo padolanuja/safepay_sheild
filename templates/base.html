@@ -12,6 +12,12 @@
   <link rel="apple-touch-icon" href="{{ url_for('static', filename='pwa/icon-192.png') }}">
   <title>SafePay Shield · {% block title %}{% endblock %}</title>
   <script>try{var t=localStorage.getItem("sp.theme");if(t)document.documentElement.dataset.theme=t;}catch(e){}</script>
+  <!-- Phone mode: on a phone browser or the installed app, the Pay page shows only the DemoPay UPI screen,
+       full screen (css "Phone mode"). Desktop browsers are unchanged. ?view=phone / ?view=desktop override. -->
+  <script>try{var v=new URLSearchParams(location.search).get("view"),m=window.matchMedia,
+    app=(m&&(m("(display-mode: standalone)").matches||m("(display-mode: fullscreen)").matches))||navigator.standalone===true,
+    ph=v==="phone"||(v!=="desktop"&&(app||/Android|iPhone|iPod|Mobile/i.test(navigator.userAgent||"")));
+    if(ph)document.documentElement.classList.add("phone-mode");}catch(e){}</script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -77,6 +83,7 @@
       <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65M22 12.65l-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></symbol>
       <symbol id="i-moonclock" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
       <symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10"/></symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
       <symbol id="i-split" viewBox="0 0 24 24"><path d="M16 3h5v5M8 3H3v5M12 22v-8.3a4 4 0 0 0-1.17-2.87L3 3M15 9l6-6"/></symbol>
     </defs>
   </svg>
@@ -111,7 +118,8 @@
           <span class="crumb-root">SafePay Shield</span><svg class="ico"><use href="#i-chevron-right"/></svg>
           <div class="crumb-page">{% block heading %}{% endblock %}</div>
         </div>
-        <div class="topbar-controls">
+        <button type="button" class="phone-menu-btn" id="phoneMenuBtn" aria-label="Menu" aria-expanded="false" aria-controls="topbarControls"><svg class="ico"><use href="#i-menu"/></svg></button>
+        <div class="topbar-controls" id="topbarControls">
           <label class="field-inline payer">
             <svg class="ico"><use href="#i-user"/></svg>
             <span class="sr-only" data-i18n="nav.user">Payer</span>
@@ -134,6 +142,14 @@
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="{{ url_for('static', filename='js/common.js') }}"></script>
+  <script>(function () {   // phone mode: payer, language and theme live in a small menu
+    var bar = document.querySelector(".topbar"), btn = document.getElementById("phoneMenuBtn");
+    if (!bar || !btn) return;
+    function set(open) { bar.classList.toggle("menu-open", open); btn.setAttribute("aria-expanded", open ? "true" : "false"); }
+    btn.addEventListener("click", function (e) { e.stopPropagation(); set(!bar.classList.contains("menu-open")); });
+    document.addEventListener("click", function (e) { if (!bar.contains(e.target)) set(false); });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") set(false); });
+  })();</script>
   <script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(function () {});</script>
   {% block scripts %}{% endblock %}
 </body>
