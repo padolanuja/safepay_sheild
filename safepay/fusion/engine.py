@@ -19,6 +19,10 @@ Adjustments, in order:
     A1  splitting pattern detected        -> at least WARN
     A2  trusted beneficiary OR matching planned payment -> down one level,
         NEVER when a severe indicator is present
+    L1  low-value payment (below config.LOW_VALUE_LIMIT_INR) with no exception -> ALLOW, no questions.
+        Exceptions (safepay.assess.low_value_check): payments to the same or new payees in the last
+        LOW_VALUE_WINDOW_MIN add up to more than the limit; a call or screen sharing; a severe
+        indicator. A High-risk receiver still gets a small warning banner (receiver_warning).
 Stage rule: at pre_pause, R3 gives WARN (questions first), not HOLD. The pre-pause
 "medium" cut-off was chosen for 90% recall: it is a screening level meaning "worth asking",
 not evidence of pressure. R3's HOLD applies at post_pause, after the answers. (R4 needs
@@ -35,10 +39,11 @@ RANK = {"low": 0, "medium": 1, "high": 2}
 
 
 def decide(mule: dict, coercion: dict, splitting: dict, trust: dict, unusual: dict | None = None,
-           stage: str = "post_pause") -> dict:
+           stage: str = "post_pause", low_value: dict | None = None) -> dict:
     """mule: predictor result; coercion: {band, severe, strong_contradiction};
     splitting: detect() result; trust: {trusted_beneficiary, planned_payment_match};
-    unusual: {detected} large first payment to a new payee (R6b)."""
+    unusual: {detected} large first payment to a new payee (R6b);
+    low_value: assess.low_value_check() result (step L1)."""
     mule_ok = mule.get("status") == "ok"
     mule_band = mule.get("band") if mule_ok else None
     c_band, severe = coercion["band"], coercion["severe"]
@@ -76,9 +81,15 @@ def decide(mule: dict, coercion: dict, splitting: dict, trust: dict, unusual: di
             decision = ORDER[LEVEL[decision] - 1]
             trail.append({"step": "A2", "decision": decision, "note": "trusted payee / planned payment: down one level"})
 
+    low = bool(low_value and low_value.get("applies"))
+    if low and not severe and decision != ALLOW:
+        decision = ALLOW
+        trail.append({"step": "L1", "decision": decision, "note": "low-value payment: allowed without questions"})
+
     return {
         "decision": decision,
         "matrix_row": row,
+        "low_value": low and not severe,
         "trail": trail,
         "mule_considered": mule_ok,
         "coercion_only": not mule_ok,

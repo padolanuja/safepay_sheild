@@ -143,6 +143,13 @@ adjustments are applied. "Payment" is the payment check's band.
 | R7 | Otherwise | ALLOW |
 | + | Splitting pattern detected | Raised to at least WARN + VERIFY |
 | − | Trusted beneficiary or matching planned payment | Lowered by one level, **never** when a severe sign is present |
+| L1 | Low value: amount below `LOW_VALUE_LIMIT_INR` (Rs 1,000, `config.py`) | ALLOW, no questions; still logged on `/monitor` as "Low value - allowed". A High-risk receiver gets a small warning banner only |
+
+**L1 exceptions (normal check instead):** payments to the same payee or to new payees in the last
+`LOW_VALUE_WINDOW_MIN` (60) minutes, this one included, add up to more than the limit; the payer is on a
+(simulated) call or screen sharing is on; or a severe warning sign is present (for example a
+remote-access app installed in the last 7 days). `/monitor` then shows why the normal check ran.
+At or above the limit nothing changes.
 
 ### 2.5 Installable app, QR and live monitor
 

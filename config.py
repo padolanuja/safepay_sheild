@@ -131,6 +131,15 @@ NEAR_LIMIT_PCT = 2                    # "just under": within 2% below a round li
 # ------------------------------------------------------------------- fusion
 DECISIONS = ("ALLOW", "WARN", "HOLD")
 
+# Low-value payments (fusion step L1): below this amount a payment is allowed without the safety
+# questions, so small everyday payments are not slowed down. It is still checked and logged on /monitor.
+# The normal check applies instead when, within LOW_VALUE_WINDOW_MIN, payments to the same payee or to
+# new payees (this one included) add up to more than the limit; when the payer is on a call or sharing
+# the screen; or when a serious warning sign is present. A High-risk receiver gets a small warning
+# banner only.
+LOW_VALUE_LIMIT_INR = 1_000
+LOW_VALUE_WINDOW_MIN = 60
+
 # --------------------------------------------------------------- payment limits
 AMOUNT_MIN_INR = 1
 AMOUNT_MAX_INR = 100_000    # UPI P2P per-transaction limit

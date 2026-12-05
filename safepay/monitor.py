@@ -73,6 +73,18 @@ def _device(result: dict) -> dict:
             "text": ("; ".join(parts) + " (simulated)") if parts else "no call, no device signals"}
 
 
+def _low_value(result: dict) -> dict:
+    """The low-value rule (fusion step L1) as monitor text: why a small payment skipped, or kept, the questions."""
+    lv = result.get("low_value") or {}
+    if lv.get("applied"):
+        return {"applied": True, "receiver_warning": bool(lv.get("receiver_warning")),
+                "text": "Low value - allowed" + (" (receiver warning shown)" if lv.get("receiver_warning") else "")}
+    if lv.get("eligible"):
+        return {"applied": False, "receiver_warning": False,
+                "text": f"Under Rs {lv['limit']:,} but normal check: " + "; ".join(lv.get("exception_text") or [])}
+    return {"applied": False, "receiver_warning": False, "text": ""}
+
+
 def _answers(answers: dict | None) -> dict | None:
     if not answers:
         return None
@@ -99,6 +111,10 @@ def _print(p: dict, step: str) -> None:
         f"  Payment   {p['payment']['text']}",
         f"  Device    {p['device']['text']}",
         f"  Action    {p['action']}" + (" -- the answers raised it" if p.get("answers_raised") else ""),
+    ]
+    if p.get("low_value_note"):
+        lines.append(f"  Low value {p['low_value_note']}")
+    lines += [
         f"  Answers   {_answers_text(p['answers'])}",
     ]
     if p.get("outcome"):
@@ -124,6 +140,7 @@ def _store(pid: int, p: dict) -> None:
 def record_check(conn, result: dict, *, assessment_id: int, pre_assessment_id: int | None, final_decision: str,
                  answers: dict | None, user_agent: str | None) -> None:
     pid = pre_assessment_id or assessment_id
+    low = _low_value(result)
     user = conn.execute("SELECT name FROM users WHERE id = ?", (result["user_id"],)).fetchone()
     with _lock:
         prev = _payments.get(pid, {})
@@ -139,7 +156,9 @@ def record_check(conn, result: dict, *, assessment_id: int, pre_assessment_id: i
             "receiver": _receiver(result),
             "payment": _payment(result),
             "decision": final_decision,
-            "action": ACTION[final_decision],
+            "action": low["text"] if low["applied"] and final_decision == "ALLOW" else ACTION[final_decision],
+            "low_value": low["applied"] and final_decision == "ALLOW",
+            "low_value_note": "" if low["applied"] else low["text"],
             "answers_raised": bool(pre_assessment_id) and final_decision != prev.get("decision", final_decision),
             "answers": _answers(answers) if result["stage"] == "post_pause" else prev.get("answers"),
             "stage": result["stage"],

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import config
 from safepay import db
@@ -80,6 +80,9 @@ REASONS = {
     "R6b": ("This payment is much larger than usual and goes to someone you haven't paid before. "
             "Please check the details before paying. This alone is not a sign of a scam."),
     "R7": "No warning signs found.",
+    "L1": "Small payment: allowed without questions.",
+    "L1w": ("Small payment allowed. This receiver's account shows suspicious money movement: "
+            "don't send more if someone is asking you to."),
 }
 ACTIONS = {
     "ALLOW": "Payment can go ahead (simulated).",
@@ -166,6 +169,41 @@ def _planned_match(conn, user_id, vpa, amount, day) -> dict | None:
     return None
 
 
+# ---------------------------------------------------------------- low-value rule
+LOW_VALUE_EXCEPTION_TEXT = {
+    "recent_total": "payments to this or new payees in the last {window} min add up to more than Rs {limit:,}",
+    "on_call": "on a call (simulated)",
+    "screen_share": "screen sharing on (simulated)",
+    "serious_sign": "a serious warning sign is present",
+}
+
+
+def low_value_check(hist, vpa: str, amount: float, now: datetime, new_payees: set, sit: dict,
+                    severe: bool, mule: dict) -> dict:
+    """Fusion step L1. Below config.LOW_VALUE_LIMIT_INR the payment is allowed without questions unless an
+    exception applies; a High-risk receiver then gets a small warning banner only."""
+    limit, window = config.LOW_VALUE_LIMIT_INR, config.LOW_VALUE_WINDOW_MIN
+    out = {"limit": limit, "window_min": window, "eligible": amount < limit, "applies": False,
+           "exceptions": [], "exception_text": [], "recent_total": None, "receiver_warning": False}
+    if not out["eligible"]:
+        return out
+    recent = hist[(hist.ts >= now - timedelta(minutes=window)) & hist.payee_vpa.isin(new_payees | {vpa})]
+    total = round(float(recent.amount.sum()) + amount, 2)
+    exceptions = []
+    if total > limit:
+        exceptions.append("recent_total")
+    if sit.get("on_voice_call") or sit.get("on_video_call"):
+        exceptions.append("on_call")
+    if sit.get("screen_share_active"):
+        exceptions.append("screen_share")
+    if severe:
+        exceptions.append("serious_sign")
+    out.update(recent_total=total, exceptions=exceptions, applies=not exceptions,
+               exception_text=[LOW_VALUE_EXCEPTION_TEXT[e].format(window=window, limit=limit) for e in exceptions],
+               receiver_warning=not exceptions and mule.get("status") == "ok" and mule.get("band") == "high")
+    return out
+
+
 # --------------------------------------------------------------------- assessment
 def assess(conn, mule_predictor, fraud_model, *, user_id, payee_vpa, amount, situation,
            stage="pre_pause", answers=None, now: datetime | None = None, payee_type=None,
@@ -250,8 +288,9 @@ def assess(conn, mule_predictor, fraud_model, *, user_id, payee_vpa, amount, sit
     # ---- fusion
     unusual = {"detected": bool(is_new and amount / avg >= config.LARGE_AMOUNT_RATIO),
                "ratio": round(amount / avg, 1), "source": "behaviour_profile"}
-    fusion = decide(mule, coercion, split, trust, unusual, stage)
-    explanation = explain(fusion, mule, coercion, split, devs, trust, cap)
+    low_value = low_value_check(hist, vpa, amount, now, new_payees, sit, coercion["severe"], mule)
+    fusion = decide(mule, coercion, split, trust, unusual, stage, low_value)
+    explanation = explain(fusion, mule, coercion, split, devs, trust, cap, low_value)
 
     result = {
         "simulated": True,
@@ -262,6 +301,7 @@ def assess(conn, mule_predictor, fraud_model, *, user_id, payee_vpa, amount, sit
         "coercion": coercion,
         "behaviour": {"profile": profile, "deviations": devs, "splitting": split},
         "trust": trust,
+        "low_value": {**low_value, "applied": fusion["low_value"]},
         "explanation": explanation,
         "recommended_action": ACTIONS[fusion["decision"]],
         "response": {"cooling_off_minutes": config.COOLING_OFF_MINUTES, "helpline": config.HELPLINE_NUMBER,
@@ -286,7 +326,7 @@ FRAUD_FEATURE_TEXT = {
 }
 
 
-def explain(fusion, mule, coercion, split, devs, trust, cap) -> dict:
+def explain(fusion, mule, coercion, split, devs, trust, cap, low_value=None) -> dict:
     # impact: rules = share of the rule-score cap; fraud factors = SHAP (log-odds), ordered only.
     factors = []
     for i in coercion["indicators"]:
@@ -309,7 +349,10 @@ def explain(fusion, mule, coercion, split, devs, trust, cap) -> dict:
     factors.sort(key=lambda f: (f.get("severity") != "severe", -(f["impact"] or 0)))
 
     severe_text = "; ".join(i["evidence"] for i in coercion["indicators"] if i["severity"] == "severe" and i["counted"])
-    reason = REASONS[fusion["matrix_row"]].format(severe=severe_text)
+    reason_id = fusion["matrix_row"]
+    if fusion.get("low_value"):         # step L1: the low-value rule set the decision
+        reason_id = "L1w" if (low_value or {}).get("receiver_warning") else "L1"
+    reason = REASONS[reason_id].format(severe=severe_text)
     notes = []
     if fusion["coercion_only"]:
         notes.append(mule.get("reason") or "The payee account could not be checked.")
@@ -320,7 +363,7 @@ def explain(fusion, mule, coercion, split, devs, trust, cap) -> dict:
             notes.append(step["note"].capitalize() + ".")
     return {
         "reason": reason,
-        "reason_key": f"reason.{fusion['matrix_row']}",
+        "reason_key": f"reason.{reason_id}",
         "notes": notes,
         "factors": factors,
         "context": [d["text"] for d in devs],      # behaviour deviations: context, not evidence

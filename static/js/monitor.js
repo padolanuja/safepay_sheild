@@ -30,7 +30,7 @@
       <td>${badge(r.level, lvl(r.level))}${r.score != null ? `<br><span class="small muted">score ${r.score.toFixed(4)}</span>` : ""}</td>
       <td>${badge(m.level, lvl(m.level))}<br><span class="small muted">${m.fraud_score != null ? `fraud ${m.fraud_score.toFixed(4)} · ` : ""}rules ${E(m.rule_band)}</span></td>
       <td class="small">${p.device && p.device.signals.length ? `${E(p.device.signals.join("; "))}<br><span class="muted">simulated</span>` : '<span class="muted">none</span>'}</td>
-      <td>${badge(p.decision, p.action)}${p.answers_raised ? '<br><span class="small muted">raised by the answers</span>' : ""}</td>
+      <td>${badge(p.decision, p.action)}${p.answers_raised ? '<br><span class="small muted">raised by the answers</span>' : ""}${p.low_value_note ? `<br><span class="small muted">${E(p.low_value_note)}</span>` : ""}</td>
       <td class="small">${answers(p.answers)}</td>
       <td>${p.outcome ? E(p.outcome) : '<span class="muted">open</span>'}</td>
     </tr>`;

@@ -165,4 +165,6 @@ def build_ui(result: dict) -> dict:
     fusion = fusion_summary(result["decision"], receiver, payer, result["trust"])
     fusion["notes"] = _pattern_notes(result["behaviour"]) if fusion["driver"] == "pattern" else []
     simulated = sorted(k for k, v in result["inputs"].items() if v["source"] == "simulated_demo")
-    return {"receiver": receiver, "payer": payer, "fusion": fusion, "simulated_signals": simulated}
+    lv = result.get("low_value") or {}
+    low = {"applied": bool(lv.get("applied")), "receiver_warning": bool(lv.get("applied") and lv.get("receiver_warning"))}
+    return {"receiver": receiver, "payer": payer, "fusion": fusion, "simulated_signals": simulated, "low_value": low}

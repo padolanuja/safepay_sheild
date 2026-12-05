@@ -317,9 +317,9 @@ def test_every_input_is_source_tagged(conn, models):
 def scenario_results(seeded_db, models):
     mp, cm = models
     c = db.connect(seeded_db[0])
-    now = datetime.now().replace(microsecond=0)
-    if not 9 <= now.hour <= 21:            # the fraud model rates night payments higher: test at demo hours
-        now = now.replace(hour=14, minute=0, second=0)
+    # The fraud model's score depends on the hour (night and early morning rate higher), so the scenarios
+    # always run at 14:00 today: the result must not depend on when the tests are run.
+    now = datetime.now().replace(hour=14, minute=0, second=0, microsecond=0)
     out = {sid: run_scenario(c, mp, cm, sid, now) for sid in range(1, 14)}
     c.close()
     return out

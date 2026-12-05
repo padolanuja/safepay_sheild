@@ -439,7 +439,11 @@
 
   function resultScreen(kind, titleKey, subKey, res) {
     stopTimer();
-    screen().innerHTML = `<div class="result r-${kind}">
+    // Low-value rule: a small payment to a High-risk receiver goes through with a small banner, no questions.
+    const lowWarn = res && res.ui && res.ui.low_value && res.ui.low_value.receiver_warning;
+    const banner = lowWarn ? `<div class="banner-warn" id="lowValueBanner"><span class="b-ico">${ic("alert")}</span><div>
+      <strong>${SP.esc(SP.t("lowvalue.title"))}</strong><p>${SP.esc(SP.t("reason.L1w"))}</p></div></div>` : "";
+    screen().innerHTML = `${banner}<div class="result r-${kind}">
       <div class="result-icon">${ic(kind === "WARN" ? "alert" : "check")}</div>
       <h3>${SP.esc(SP.t(titleKey))}</h3>
       ${res ? `<p class="amount-big">${SP.inr(res.amount)}</p><p class="muted">${SP.esc(res.payee.display_name || res.payee.vpa)}</p>
@@ -704,7 +708,7 @@
       ${post ? `<span class="timeline">${SP.esc(SP.t("why.first_check"))}: <b>${SP.esc(SP.t("decision_short." + pre.decision))}</b>
         ${ic("chevron-right")} ${SP.esc(SP.t("why.after_answers"))}: <b>${SP.esc(SP.t("decision_short." + post.decision))}</b></span>` : ""}
       <span class="mode-tag ${st.flow.mode}">${st.flow.mode === "live" ? ic("radio") + " live-captured" : st.flow.mode === "scenario" ? ic("book") + " guided scenario" : ic("sliders") + " manual"}</span></div>
-      <p class="why-reason">${SP.esc(SP.t("reason." + row))}</p>`;
+      <p class="why-reason">${SP.esc(SP.t((r.explanation && r.explanation.reason_key) || "reason." + row))}</p>`;
     const severe = c.indicators.filter(i => i.severity === "severe" && i.counted);
     if (severe.length) html += `<ul class="severe-list">${severe.map(i => `<li><span class="tag tag-severe">${SP.esc(SP.t("why.severe"))}</span> ${SP.esc(SP.t("rule." + i.id))}</li>`).join("")}</ul>`;
 
